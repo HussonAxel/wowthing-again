@@ -43,6 +43,7 @@ public class DataQuestCategoryIndexJob : JobBase, IScheduledJob
         var jobParams = new List<string[]>(resultData.Categories.Count);
         foreach (var category in resultData.Categories)
         {
+            bool hasKnownLocale = false;
             foreach ((string locale, string localizedName) in category.Name)
             {
                 if (!LocaleData.LocaleToLanguage.TryGetValue(locale, out var language))
@@ -53,6 +54,8 @@ public class DataQuestCategoryIndexJob : JobBase, IScheduledJob
                     }
                     continue;
                 }
+
+                hasKnownLocale = true;
 
                 if (!languageMap.TryGetValue((language, category.Id), out var languageString))
                 {
@@ -69,13 +72,19 @@ public class DataQuestCategoryIndexJob : JobBase, IScheduledJob
                 {
                     languageString.String = localizedName;
                 }
-
-                jobParams.Add([category.Id.ToString()]);
             }
 
-            await JobRepository.AddJobsAsync(JobPriority.Low, JobType.DataQuestCategory, jobParams);
-
-            await Context.SaveChangesAsync(CancellationToken);
+            if (hasKnownLocale)
+            {
+                jobParams.Add([category.Id.ToString()]);
+            }
         }
+
+        if (jobParams.Count > 0)
+        {
+            await JobRepository.AddJobsAsync(JobPriority.Low, JobType.DataQuestCategory, jobParams);
+        }
+
+        await Context.SaveChangesAsync(CancellationToken);
     }
 }
