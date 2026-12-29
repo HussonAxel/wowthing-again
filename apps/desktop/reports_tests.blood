@@ -80,3 +80,368 @@ test "account and character scans use separate identities and independent timest
         }
     }
 }
+
+priv struct ReportSpyState {
+    queries: Vec<str> = []
+    scan_rows: u64 = 0u64
+    account_scan_rows: u64 = 0u64
+    history_rows: u64 = 0u64
+}
+
+priv service ReportSpyCtrl {
+    fn reset()
+    fn queries() -> Vec<str>
+    fn scan_rows() -> u64
+    fn account_scan_rows() -> u64
+    fn history_rows() -> u64
+}
+
+priv layer ReportSpy: sql.Db, ReportSpyCtrl needs { sql.Db } {
+    let state: std.sync.Mutex<ReportSpyState> = std.sync.Mutex.new(ReportSpyState {})
+
+    fn reset() {
+        state.with(|mut st: ReportSpyState| -> () {
+            st.queries = []
+            st.scan_rows = 0u64
+            st.account_scan_rows = 0u64
+            st.history_rows = 0u64
+        })
+    }
+
+    fn queries() -> Vec<str> {
+        state.with(|mut st: ReportSpyState| -> Vec<str> { st.queries.clone() })
+    }
+
+    fn scan_rows() -> u64 {
+        state.with(|mut st: ReportSpyState| -> u64 { st.scan_rows })
+    }
+
+    fn account_scan_rows() -> u64 {
+        state.with(|mut st: ReportSpyState| -> u64 { st.account_scan_rows })
+    }
+
+    fn history_rows() -> u64 {
+        state.with(|mut st: ReportSpyState| -> u64 { st.history_rows })
+    }
+
+    fn dialect() -> sql.Dialect { sql.Db.dialect() }
+
+    fn run(tx: sql.TxScope, kind: sql.BatchKind, s: str, params: [sql.Val], stmt_id: u64) -> sql.BatchOut fails { sql.Error } {
+        let out = sql.Db.run(tx, kind, s, params, stmt_id)?
+        let scan_delta: u64 = 0u64
+        let acct_delta: u64 = 0u64
+        let hist_delta: u64 = 0u64
+        if out is sql.BatchOut.Rows { rows } {
+            if s.contains("FROM scans") {
+                scan_delta = rows.len()
+                for i in 0u64..rows.items.len() {
+                    if rows.items[i].vals.len() > 0u64 {
+                        if rows.items[i].vals[0].as_str() is .Some(owner) {
+                            if owner.starts_with("account-") { acct_delta += 1u64 }
+                        }
+                    }
+                }
+            } else if s.contains("FROM history") {
+                hist_delta = rows.len()
+            }
+        }
+        state.with(|mut st: ReportSpyState| -> () {
+            st.queries.push(s.clone())
+            st.scan_rows += scan_delta
+            st.account_scan_rows += acct_delta
+            st.history_rows += hist_delta
+        })
+        move out
+    }
+
+    fn run_batch(tx: sql.TxScope, ops: [sql.BatchOp]) -> Vec<sql.BatchOut> fails { sql.Error } {
+        sql.Db.run_batch(tx, ops)?
+    }
+
+    fn exec_script(s: str) fails { sql.Error } { sql.Db.exec_script(s)? }
+    fn begin(mode: sql.TxMode) -> u64 fails { sql.Error } { sql.Db.begin(mode)? }
+    fn commit(tx_id: u64) fails { sql.Error } { sql.Db.commit(tx_id)? }
+    fn rollback(tx_id: u64) fails { sql.Error } { sql.Db.rollback(tx_id)? }
+    fn run_savepoint(tx_id: u64, op: sql.SavepointOp, seq: u64) fails { sql.Error } { sql.Db.run_savepoint(tx_id, op, seq)? }
+}
+
+priv fn filter_matches_field(filter: ScanFieldFilter, field: str) -> bool {
+    match filter {
+        .Skip => false
+        .AllNonMeta => field != "scanTimes"
+        .Exclude(excluded) => !excluded.contains(field)
+        .Include(included) => included.contains(field)
+    }
+}
+
+priv fn seed_multi_report_db(dir: str) needs { std.sys.Fs, std.sys.Clock } fails { sql.Error } {
+    provide { sql.sqlite.Open("$dir/roster.sqlite3", .{}) } {
+        schema()?
+        sql.tx_write(|mut tx: sql.Tx| -> () {
+            provide { sql.InTx(tx.id()) } {
+                let _ = sql.exec("INSERT INTO sources (path, account) VALUES ('/a1.lua', 'account-1')", [])?
+                let _ = sql.exec("INSERT INTO sources (path, account) VALUES ('/a2.lua', 'account-2')", [])?
+                // 5 characters across 2 accounts, ordered by seen DESC:
+                // Char5 (account-2, seen=500), Char4 (account-1, seen=400), Char3 (account-2, seen=300),
+                // Char2 (account-1, seen=200), Char1 (account-1, seen=100).
+                // First-encounter order of accounts is therefore account-2, then account-1.
+                let chars: Vec<(str, str, str, i64, i64, i64)> = [
+                    ("Player-42-001", "Char1", "account-1", 100, 1000, 10),
+                    ("Player-42-002", "Char2", "account-1", 200, 2000, 20),
+                    ("Player-42-003", "Char3", "account-2", 300, 3000, 30),
+                    ("Player-42-004", "Char4", "account-1", 400, 4000, 40),
+                    ("Player-42-005", "Char5", "account-2", 500, 5000, 50),
+                ]
+                for i in 0u64..chars.len() {
+                    let (guid, name, acct, seen, copper, played) = chars[i]
+                    let _ = sql.exec("""
+                        INSERT INTO roster (guid, name, location, hearth, guild, level, copper,
+                                            keystone, dungeon, played, seen, reset)
+                        VALUES (?, ?, 'Dornogal', 'Dornogal', '', 80, ?, 10, 501, ?, ?, 900)
+                        """, [sql.text(guid), sql.text(name), sql.int(copper), sql.int(played), sql.int(seen)])?
+                    let _ = sql.exec("INSERT INTO members (guid, account) VALUES (?, ?)", [sql.text(guid), sql.text(acct)])?
+                    let _ = sql.exec("INSERT INTO history (guid, seen, level, copper, played) VALUES (?, ?, 80, ?, ?)",
+                        [sql.text(guid), sql.int(seen - 50), sql.int(copper - 100), sql.int(played - 5)])?
+                    let _ = sql.exec("INSERT INTO history (guid, seen, level, copper, played) VALUES (?, ?, 80, ?, ?)",
+                        [sql.text(guid), sql.int(seen), sql.int(copper), sql.int(played)])?
+                    let cscans: Vec<(str, str)> = [
+                        ("scanTimes", r#"{"items":100}"#),
+                        ("items", r#"{"b0":{"s1":"1:1234:0:0:1:1:0:::"}}"#),
+                        ("equipmentV2", r#"{"1":"1:2001:0:0:600:4:0:::"}"#),
+                        ("completedQuestsSquish", r#""100.A""#),
+                        ("achievements", r#"{"1001":500}"#),
+                        ("blackMarket", r#"{"1":{"itemId":999,"currBid":500}}"#),
+                        ("mounts", r#"{"1":101}"#),
+                        ("delvesGilded", "4"),
+                        ("customLegacyProgress", r#"{"stage":2}"#),
+                    ]
+                    for sc in cscans {
+                        let _ = sql.exec("INSERT INTO scans (owner, field, scanned, data) VALUES (?, ?, ?, ?)",
+                            [sql.text(guid), sql.text(sc.0), sql.int(seen), sql.text(sc.1)])?
+                    }
+                }
+                let ascans1: Vec<(str, str)> = [
+                    ("scanTimes", r#"{"warbank":400}"#),
+                    ("warbank", r#"{"copper":9999}"#),
+                    ("guilds", r#"{"1":{"copper":500}}"#),
+                    ("battlePets", r#"{"1000":"47:25:3"}"#),
+                    ("transmogSourcesSquishV2", r#""200.AB""#),
+                    ("transmogIdsSquish", r#""300.A""#),
+                    ("achievements", r#"{"9001":450}"#),
+                    ("travelersLogCurrent", "600"),
+                ]
+                for sc in ascans1 {
+                    let _ = sql.exec("INSERT INTO scans (owner, field, scanned, data) VALUES ('account-1', ?, 400, ?)",
+                        [sql.text(sc.0), sql.text(sc.1)])?
+                }
+                let ascans2: Vec<(str, str)> = [
+                    ("scanTimes", r#"{"warbank":500}"#),
+                    ("warbank", r#"{"copper":8888}"#),
+                    ("illusions", r#"{"1":55}"#),
+                    ("transmogSourcesSquishV2", r#""400.A""#),
+                ]
+                for sc in ascans2 {
+                    let _ = sql.exec("INSERT INTO scans (owner, field, scanned, data) VALUES ('account-2', ?, 500, ?)",
+                        [sql.text(sc.0), sql.text(sc.1)])?
+                }
+            }
+        })?
+    }
+}
+
+test "scan_field_filter agrees 100% with topic_for across all scans.blood fields and custom fields" {
+    let char_fields: Vec<str> = [
+        "scanTimes", "dailyReset", "levelXp", "restedXP", "isXpDisabled", "isWarMode",
+        "isResting", "mountSkill", "chromieTime", "playedLevel", "knownSpells",
+        "equipmentV2", "highestItemLevel", "items", "bags", "bank", "bankTabs", "currencies",
+        "mythicPlus", "mythicPlusV2", "mythicDungeons", "vaultV2", "vault", "vaultHasRewards",
+        "vaultGeneratedRewards", "vaultAvailableRewards", "delvesGilded",
+        "instanceDone", "lockouts", "professions", "professionTraits", "professionCooldowns",
+        "professionOrders", "patronOrders", "achievements", "paragons", "reputationsV2",
+        "worldQuests", "progressQuests", "completedQuestsSquish", "callings", "emissaries",
+        "mounts", "activeCovenantId", "covenants", "garrisons", "garrisonTrees",
+        "auras", "aurasV2", "transmog", "transmogSquish",
+        "blackMarket", "remixArtifactRank", "remixResearchHave", "remixResearchTotal",
+    ]
+    let acct_fields: Vec<str> = [
+        "version", "scanTimes", "toys", "mounts", "illusions", "battlePets", "heirloomsV2",
+        "transmogIdsSquish", "transmogSourcesV2", "transmogSourcesSquish", "transmogSourcesSquishV2",
+        "decor", "houses", "achievements", "reputations", "paragons", "guilds", "warbank",
+        "transferCurrencies", "quests", "questsV2", "worldQuestIds", "delves", "emissaryQuests",
+        "honorLevel", "honorCurrent", "honorMax", "travelersLogActivities",
+        "travelersLogCurrent", "travelersLogMax",
+    ]
+    let all_fields = Vec.new<str>()
+    for f in char_fields {
+        assert character_field(f)
+        if !all_fields.contains(f) { all_fields.push(f.clone()) }
+    }
+    for f in acct_fields {
+        assert account_field(f)
+        if !all_fields.contains(f) { all_fields.push(f.clone()) }
+    }
+    all_fields.push("customUnknownLegacyField")
+
+    let check_topics = topics()
+    check_topics.push("unknown-topic")
+    for t in check_topics {
+        let filter = scan_field_filter(t)
+        for f in all_fields {
+            let expected = t != "history" && f != "scanTimes" && (t == "all" || topic_for(f) == t)
+            assert filter_matches_field(filter, f) == expected
+        }
+    }
+    // Single-field explicit topics produce 1-element Include so SQL emits `field = ?`.
+    assert scan_field_filter("achievements") is .Include(fs) && fs.len() == 1u64 && fs[0] == "achievements"
+    assert scan_field_filter("black-market") is .Include(fs) && fs.len() == 1u64 && fs[0] == "blackMarket"
+    assert scan_field_filter("history") is .Skip
+    assert scan_field_filter("unknown-topic") is .Skip
+}
+
+test "batched reports enforce query budgets, SQL topic filtering, owner scoping, and deterministic order" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed } {
+        std.sys.Fs.make_dir_all("/multi")?
+        seed_multi_report_db("/multi")?
+        provide { sql.sqlite.Open("/multi/roster.sqlite3", .{}) } {
+            provide { ReportSpy } {
+                // 1) Standard "all" on 5 chars + 2 accounts: 4 queries total (roster, members, history, scans).
+                ReportSpyCtrl.reset()
+                provide { sql.QueryBudget(4) } {
+                    let all_std = read_report("/multi", "all", "", 600, .Standard)?
+                    assert sql.QueryBudgetCtrl.used() == 4u64
+                    assert jget(all_std, "owners").len() == 7
+                    // Characters in roster order (seen DESC, guid), then accounts in first-encounter order.
+                    assert at_path(all_std, "owners/0/owner") == jtext("Player-42-005")
+                    assert at_path(all_std, "owners/1/owner") == jtext("Player-42-004")
+                    assert at_path(all_std, "owners/2/owner") == jtext("Player-42-003")
+                    assert at_path(all_std, "owners/3/owner") == jtext("Player-42-002")
+                    assert at_path(all_std, "owners/4/owner") == jtext("Player-42-001")
+                    assert at_path(all_std, "owners/5/owner") == jtext("account-2")
+                    assert at_path(all_std, "owners/6/owner") == jtext("account-1")
+                    // History deltas preserved for every character.
+                    assert at_path(all_std, "owners/0/data/history/1/copperChange") == jint(100)
+                    assert at_path(all_std, "owners/0/data/history/1/playedChange") == jint(5)
+                    assert at_path(all_std, "owners/4/data/history/1/copperChange") == jint(100)
+                    // Scanned keys stay lexicographically sorted by field name.
+                    let scanned0 = at_path(all_std, "owners/0/scanned")
+                    if scanned0 is .Object { keys, .. } {
+                        for i in 1u64..keys.len() { assert keys.get(i - 1u64) < keys.get(i) }
+                    } else { assert false }
+                }
+                assert ReportSpyCtrl.history_rows() == 10u64
+
+                // 2) Standard "collections": 3 queries (no history), only collection scan rows fetched.
+                ReportSpyCtrl.reset()
+                provide { sql.QueryBudget(3) } {
+                    let cols = read_report("/multi", "collections", "", 600, .Standard)?
+                    assert sql.QueryBudgetCtrl.used() == 3u64
+                    assert jget(cols, "owners").len() == 7
+                    assert at_path(cols, "owners/5/owner") == jtext("account-2")
+                    assert at_path(cols, "owners/5/data/illusions/0") == jint(55)
+                    assert at_path(cols, "owners/6/owner") == jtext("account-1")
+                    assert at_path(cols, "owners/6/data/battlePets/1000/speciesId") == jint(47)
+                }
+                // 5 char mounts + 1 account-1 battlePets + 1 account-2 illusions = 7 rows.
+                assert ReportSpyCtrl.scan_rows() == 7u64
+                assert ReportSpyCtrl.history_rows() == 0u64
+
+                // 3) Standard "history": 3 queries, 0 scan queries, 0 scan rows, accounts omitted.
+                ReportSpyCtrl.reset()
+                provide { sql.QueryBudget(3) } {
+                    let hist = read_report("/multi", "history", "", 600, .Standard)?
+                    assert sql.QueryBudgetCtrl.used() == 3u64
+                    assert jget(hist, "owners").len() == 5
+                    assert at_path(hist, "owners/0/data/history/1/copperChange") == jint(100)
+                }
+                assert ReportSpyCtrl.scan_rows() == 0u64
+                assert ReportSpyCtrl.history_rows() == 10u64
+
+                // 4) Evaluation "all" on 5 chars: 3 queries, 0 history rows, 0 account scan rows read!
+                ReportSpyCtrl.reset()
+                provide { sql.QueryBudget(3) } {
+                    let eval_all = read_report("/multi", "all", "", 600, .Evaluation)?
+                    assert sql.QueryBudgetCtrl.used() == 3u64
+                    assert jget(eval_all, "owners").len() == 5
+                    assert at_path(eval_all, "owners/0/data/history").is_null()
+                }
+                assert ReportSpyCtrl.account_scan_rows() == 0u64
+                assert ReportSpyCtrl.history_rows() == 0u64
+                // 5 chars * 8 non-scanTimes fields = 40 rows.
+                assert ReportSpyCtrl.scan_rows() == 40u64
+
+                // 5) "progress" catch-all includes arbitrary/unknown custom fields while skipping explicit blobs in SQL.
+                ReportSpyCtrl.reset()
+                provide { sql.QueryBudget(3) } {
+                    let prog = read_report("/multi", "progress", "", 600, .Standard)?
+                    assert sql.QueryBudgetCtrl.used() == 3u64
+                    // account-2 has no progress fields so it is omitted; account-1 has travelersLogCurrent.
+                    assert jget(prog, "owners").len() == 6
+                    assert at_path(prog, "owners/0/data/delvesGilded") == jint(4)
+                    assert at_path(prog, "owners/0/data/customLegacyProgress/stage") == jint(2)
+                    assert at_path(prog, "owners/0/data/items").is_null()
+                    assert at_path(prog, "owners/5/owner") == jtext("account-1")
+                    assert at_path(prog, "owners/5/data/travelersLogCurrent") == jint(600)
+                }
+                // 5 chars * (delvesGilded + customLegacyProgress) + 1 account-1 travelersLogCurrent = 11 rows.
+                assert ReportSpyCtrl.scan_rows() == 11u64
+                let prog_sql = ReportSpyCtrl.queries()
+                assert prog_sql[2].contains("field NOT IN (")
+
+                // 6) Single-field explicit topics emit `field = ?` so bsqlite can use idx_scans_field.
+                ReportSpyCtrl.reset()
+                provide { sql.QueryBudget(3) } {
+                    let ach = read_report("/multi", "achievements", "", 600, .Standard)?
+                    assert jget(ach, "owners").len() == 6
+                    assert at_path(ach, "owners/5/owner") == jtext("account-1")
+                }
+                assert ReportSpyCtrl.scan_rows() == 6u64
+                assert ReportSpyCtrl.queries()[2].contains("AND field = ?")
+
+                ReportSpyCtrl.reset()
+                provide { sql.QueryBudget(3) } {
+                    let bm = read_report("/multi", "black-market", "", 600, .Standard)?
+                    assert jget(bm, "owners").len() == 5
+                }
+                assert ReportSpyCtrl.scan_rows() == 5u64
+                assert ReportSpyCtrl.queries()[2].contains("AND field = ?")
+
+                // 7) Multi-field explicit topic "appearances" fetches only transmog fields in SQL.
+                ReportSpyCtrl.reset()
+                provide { sql.QueryBudget(3) } {
+                    let app = read_report("/multi", "appearances", "", 600, .Standard)?
+                    assert jget(app, "owners").len() == 7
+                }
+                // account-1 has transmogSourcesSquishV2 + transmogIdsSquish; account-2 has transmogSourcesSquishV2.
+                assert ReportSpyCtrl.scan_rows() == 3u64
+                assert ReportSpyCtrl.queries()[2].contains("AND field IN (?, ?)")
+
+                // 8) Single-owner queries emit `owner = ?` / `guid = ?` (not IN (?)) for PK B-tree seeks.
+                ReportSpyCtrl.reset()
+                provide { sql.QueryBudget(3) } {
+                    let one_eval = read_report("/multi", "all", "Char1", 600, .Evaluation)?
+                    assert jget(one_eval, "owners").len() == 1
+                }
+                assert ReportSpyCtrl.queries()[2].contains("WHERE owner = ? AND field != 'scanTimes'")
+                assert ReportSpyCtrl.account_scan_rows() == 0u64
+
+                ReportSpyCtrl.reset()
+                provide { sql.QueryBudget(3) } {
+                    let one_hist = read_report("/multi", "history", "Char1", 600, .Standard)?
+                    assert jget(one_hist, "owners").len() == 1
+                }
+                assert ReportSpyCtrl.queries()[2].contains("WHERE guid = ? ORDER BY guid, seen")
+
+                // 9) Unknown topic passed directly to read_report issues 0 scans queries and returns 0 scan data.
+                ReportSpyCtrl.reset()
+                provide { sql.QueryBudget(2) } {
+                    let unk = read_report("/multi", "not-a-topic", "", 600, .Standard)?
+                    assert sql.QueryBudgetCtrl.used() == 2u64
+                    assert jget(unk, "owners").len() == 5
+                    assert at_path(unk, "owners/0/data").len() == 0
+                    assert at_path(unk, "owners/0/scanned").len() == 0
+                }
+                assert ReportSpyCtrl.scan_rows() == 0u64
+            }
+        }
+    }
+}
