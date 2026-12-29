@@ -8,28 +8,106 @@ fn topics() -> Vec<str> {
      "appearances", "housing", "progress", "black-market", "all"]
 }
 
+priv const OWNER_BATCH_SIZE: u64 = 500u64
+
+priv const TOPIC_FIELDS: [(str, str); 56] = [
+    ("equipmentV2", "gear"),
+    ("highestItemLevel", "gear"),
+    ("items", "items"),
+    ("bags", "items"),
+    ("bankTabs", "items"),
+    ("warbank", "items"),
+    ("guilds", "items"),
+    ("currencies", "currencies"),
+    ("transferCurrencies", "currencies"),
+    ("mythicPlusV2", "mythic-plus"),
+    ("mythicDungeons", "mythic-plus"),
+    ("vaultV2", "vault"),
+    ("vault", "vault"),
+    ("vaultHasRewards", "vault"),
+    ("vaultAvailableRewards", "vault"),
+    ("vaultGeneratedRewards", "vault"),
+    ("lockouts", "lockouts"),
+    ("instanceDone", "lockouts"),
+    ("reputationsV2", "reputations"),
+    ("reputations", "reputations"),
+    ("paragons", "reputations"),
+    ("professions", "professions"),
+    ("professionTraits", "professions"),
+    ("professionCooldowns", "professions"),
+    ("professionOrders", "professions"),
+    ("patronOrders", "professions"),
+    ("progressQuests", "quests"),
+    ("questsV2", "quests"),
+    ("completedQuestsSquish", "quests"),
+    ("worldQuests", "world-quests"),
+    ("worldQuestIds", "world-quests"),
+    ("emissaryQuests", "world-quests"),
+    ("achievements", "achievements"),
+    ("mounts", "collections"),
+    ("toys", "collections"),
+    ("illusions", "collections"),
+    ("battlePets", "collections"),
+    ("heirloomsV2", "collections"),
+    ("transmogIdsSquish", "appearances"),
+    ("transmogSourcesSquishV2", "appearances"),
+    ("decor", "housing"),
+    ("houses", "housing"),
+    ("blackMarket", "black-market"),
+    ("version", "home"),
+    ("dailyReset", "home"),
+    ("isResting", "home"),
+    ("isXpDisabled", "home"),
+    ("isWarMode", "home"),
+    ("levelXp", "home"),
+    ("restedXP", "home"),
+    ("mountSkill", "home"),
+    ("playedLevel", "home"),
+    ("chromieTime", "home"),
+    ("honorLevel", "home"),
+    ("honorCurrent", "home"),
+    ("honorMax", "home"),
+]
+
 fn topic_for(field: str) -> str {
-    match field {
-        "equipmentV2" | "highestItemLevel" => "gear"
-        "items" | "bags" | "bankTabs" | "warbank" | "guilds" => "items"
-        "currencies" | "transferCurrencies" => "currencies"
-        "mythicPlusV2" | "mythicDungeons" => "mythic-plus"
-        "vaultV2" | "vault" | "vaultHasRewards" | "vaultAvailableRewards" | "vaultGeneratedRewards" => "vault"
-        "lockouts" | "instanceDone" => "lockouts"
-        "reputationsV2" | "reputations" | "paragons" => "reputations"
-        "professions" | "professionTraits" | "professionCooldowns" | "professionOrders" | "patronOrders" => "professions"
-        "progressQuests" | "questsV2" | "completedQuestsSquish" => "quests"
-        "worldQuests" | "worldQuestIds" | "emissaryQuests" => "world-quests"
-        "achievements" => "achievements"
-        "mounts" | "toys" | "illusions" | "battlePets" | "heirloomsV2" => "collections"
-        "transmogIdsSquish" | "transmogSourcesSquishV2" => "appearances"
-        "decor" | "houses" => "housing"
-        "blackMarket" => "black-market"
-        "version" | "dailyReset" | "isResting" | "isXpDisabled" | "isWarMode" | "levelXp"
-        | "restedXP" | "mountSkill" | "playedLevel" | "chromieTime" | "honorLevel"
-        | "honorCurrent" | "honorMax" => "home"
-        _ => "progress"
+    for i in 0u64..TOPIC_FIELDS.len() {
+        if TOPIC_FIELDS[i].0 == field { return TOPIC_FIELDS[i].1.clone() }
     }
+    "progress"
+}
+
+priv enum ScanFieldFilter {
+    Skip
+    AllNonMeta
+    Exclude(Vec<str>)
+    Include(Vec<str>)
+}
+
+priv fn scan_field_filter(topic: str) -> ScanFieldFilter {
+    if topic == "history" { return .Skip }
+    if topic == "all" { return .AllNonMeta }
+    if topic == "progress" {
+        let excluded = Vec.with_capacity<str>(TOPIC_FIELDS.len() + 1u64)
+        excluded.push("scanTimes")
+        for i in 0u64..TOPIC_FIELDS.len() {
+            excluded.push(TOPIC_FIELDS[i].0.clone())
+        }
+        return .Exclude(move excluded)
+    }
+    let fields = Vec.new<str>()
+    for i in 0u64..TOPIC_FIELDS.len() {
+        if TOPIC_FIELDS[i].1 == topic {
+            fields.push(TOPIC_FIELDS[i].0.clone())
+        }
+    }
+    if fields.is_empty() { return .Skip }
+    .Include(move fields)
+}
+
+priv fn sql_placeholders(count: u64) -> str {
+    let marks = Vec.with_capacity<str>(count)
+    for _ in 0u64..count { marks.push("?") }
+    std.text.join(marks, ", ")
 }
 
 fn jtext(s: str) -> std.json.Value { .Str { value: s.clone() } }
@@ -55,7 +133,7 @@ fn report_value(field: str, data: std.json.Value, c: Character, now: i64) -> std
     }
 }
 
-@derive(sql.Row, Copy)
+@derive(Copy)
 priv struct Record {
     seen: i64
     level: i64
@@ -63,30 +141,152 @@ priv struct Record {
     played: i64
 }
 
-priv fn history(guid: str) -> std.json.Value needs { sql.Db } fails { sql.Error } {
+@derive(sql.Row)
+priv struct HistoryRow {
+    guid: str
+    seen: i64
+    level: i64
+    copper: i64
+    played: i64
+}
+
+priv fn history_json(rows: Option<view Vec<Record>>) -> std.json.Value {
     let result = std.buf.new<std.json.Value>()
-    let rows = sql.query_as<Record>("SELECT seen, level, copper, played FROM history WHERE guid = ? ORDER BY seen", [sql.text(guid)])?
-    for i in 0..rows.len() {
-        let row = std.json.object()
-        row.push("seen", jint(rows[i].seen))
-        row.push("level", jint(rows[i].level))
-        row.push("copper", jint(rows[i].copper))
-        row.push("played", jint(rows[i].played))
-        if i > 0 {
-            row.push("copperChange", jint(rows[i].copper - rows[i-1].copper))
-            row.push("playedChange", jint(rows[i].played - rows[i-1].played))
+    if rows is .Some(list) {
+        for i in 0u64..list.len() {
+            let row = std.json.object()
+            row.push("seen", jint(list[i].seen))
+            row.push("level", jint(list[i].level))
+            row.push("copper", jint(list[i].copper))
+            row.push("played", jint(list[i].played))
+            if i > 0u64 {
+                row.push("copperChange", jint(list[i].copper - list[i - 1u64].copper))
+                row.push("playedChange", jint(list[i].played - list[i - 1u64].played))
+            }
+            result.push(row.finish())
         }
-        result.push(row.finish())
     }
     .List { items: move result }
+}
+
+priv fn load_history_by_guid(guids: [str]) -> Map<str, Vec<Record>> needs { sql.Db } fails { sql.Error } {
+    let by_guid = Map.new<str, Vec<Record>>()
+    if guids.len() == 0u64 { return move by_guid }
+    let start: u64 = 0u64
+    while start < guids.len() {
+        let end = if start + OWNER_BATCH_SIZE < guids.len() { start + OWNER_BATCH_SIZE } else { guids.len() }
+        let count = end - start
+        let params = Vec.with_capacity<sql.Val>(count)
+        for i in start..end { params.push(sql.text(guids[i])) }
+        let query = if count == 1u64 {
+            "SELECT guid, seen, level, copper, played FROM history WHERE guid = ? ORDER BY guid, seen"
+        } else {
+            let marks = sql_placeholders(count)
+            "SELECT guid, seen, level, copper, played FROM history WHERE guid IN ($marks) ORDER BY guid, seen"
+        }
+        let rows = sql.query_as<HistoryRow>(query, params.view_of())?
+        let has_cur = false
+        let cur_guid = ""
+        let cur_list = Vec.new<Record>()
+        for row in move rows {
+            let rec = Record { seen: row.seen, level: row.level, copper: row.copper, played: row.played }
+            if has_cur && row.guid != cur_guid {
+                by_guid.insert(move cur_guid, move cur_list)
+                cur_list = Vec.new<Record>()
+                cur_guid = move row.guid
+            } else if !has_cur {
+                cur_guid = move row.guid
+                has_cur = true
+            }
+            cur_list.push(rec)
+        }
+        if has_cur {
+            by_guid.insert(move cur_guid, move cur_list)
+        }
+        start = end
+    }
+    move by_guid
+}
+
+priv fn load_scans_by_owner(owners: [str], topic: str) -> Map<str, Vec<Scan>> needs { sql.Db } fails { sql.Error } {
+    let by_owner = Map.new<str, Vec<Scan>>()
+    if owners.len() == 0u64 { return move by_owner }
+    let filter = scan_field_filter(topic)
+    if filter is .Skip { return move by_owner }
+    let (field_clause, field_params) = match filter {
+        .Skip => ("", Vec.new<str>())
+        .AllNonMeta => ("field != 'scanTimes'", Vec.new<str>())
+        .Exclude(fields) => {
+            let marks = sql_placeholders(fields.len())
+            ("field NOT IN ($marks)", move fields)
+        }
+        .Include(fields) => {
+            if fields.len() == 1u64 {
+                ("field = ?", move fields)
+            } else {
+                let marks = sql_placeholders(fields.len())
+                ("field IN ($marks)", move fields)
+            }
+        }
+    }
+    let start: u64 = 0u64
+    while start < owners.len() {
+        let end = if start + OWNER_BATCH_SIZE < owners.len() { start + OWNER_BATCH_SIZE } else { owners.len() }
+        let count = end - start
+        let params = Vec.with_capacity<sql.Val>(count + field_params.len())
+        for i in start..end { params.push(sql.text(owners[i])) }
+        for i in 0u64..field_params.len() { params.push(sql.text(field_params[i])) }
+        let owner_clause = if count == 1u64 {
+            "owner = ?"
+        } else {
+            let marks = sql_placeholders(count)
+            "owner IN ($marks)"
+        }
+        let query = "SELECT owner, field, scanned, data FROM scans WHERE $owner_clause AND $field_clause ORDER BY owner, field"
+        let rows = sql.query_as<Scan>(query, params.view_of())?
+        let has_cur = false
+        let cur_owner = ""
+        let cur_list = Vec.new<Scan>()
+        for scan in move rows {
+            if has_cur && scan.owner != cur_owner {
+                by_owner.insert(move cur_owner, move cur_list)
+                cur_list = Vec.new<Scan>()
+                cur_owner = scan.owner.clone()
+            } else if !has_cur {
+                cur_owner = scan.owner.clone()
+                has_cur = true
+            }
+            cur_list.push(move scan)
+        }
+        if has_cur {
+            by_owner.insert(move cur_owner, move cur_list)
+        }
+        start = end
+    }
+    move by_owner
 }
 
 // Progress evaluation uses current character scans and their timestamps only.
 @derive(Copy, Eq)
 enum ReportMode { Standard, Evaluation }
 
-priv fn owner_report(owner: str, account: str, c: Character, identity: Option<ResolvedIdentity>, topic: str, now: i64, mode: ReportMode) -> std.json.Value
-    needs { sql.Db } fails { sql.Error } {
+priv struct MatchedChar {
+    character: Character
+    account: str
+    identity: Option<ResolvedIdentity>
+}
+
+priv fn owner_report(
+    owner: str,
+    account: str,
+    c: Character,
+    identity: Option<ResolvedIdentity>,
+    topic: str,
+    now: i64,
+    mode: ReportMode,
+    scans: Option<view Vec<Scan>>,
+    hist: Option<view Vec<Record>>,
+) -> std.json.Value {
     let profile = std.json.object()
     profile.push("owner", jtext(owner))
     if !c.guid.is_empty() {
@@ -124,15 +324,19 @@ priv fn owner_report(owner: str, account: str, c: Character, identity: Option<Re
             detail.push("keyMapId", jint(c.dungeon))
             detail.push("keyMap", jtext(map_name(c.dungeon)))
         }
-        if topic == "history" || (topic == "all" && mode == .Standard) { detail.push("history", history(owner)?) }
+        if topic == "history" || (topic == "all" && mode == .Standard) {
+            detail.push("history", history_json(hist))
+        }
     }
     if topic != "history" {
-        let scans = sql.query_as<Scan>("SELECT owner, field, scanned, data FROM scans WHERE owner = ? ORDER BY field", [sql.text(owner)])?
-        for scan in scans {
-            if scan.field == "scanTimes" || (topic != "all" && topic_for(scan.field) != topic) { continue }
-            let v = std.json.Value.parse(scan.data) ?? .Null
-            detail.push(scan.field, report_value(scan.field, v, c, now))
-            times.push(scan.field, jint(scan.scanned))
+        if scans is .Some(list) {
+            for i in 0u64..list.len() {
+                let field = list[i].field
+                if field == "scanTimes" || (topic != "all" && topic_for(field) != topic) { continue }
+                let v = std.json.Value.parse(list[i].data) ?? .Null
+                detail.push(field, report_value(field, v, c, now))
+                times.push(field, jint(list[i].scanned))
+            }
         }
     }
     profile.push("scanned", times.finish())
@@ -160,6 +364,8 @@ priv fn read_report(dir: str, topic: str, filter: str, now: i64, mode: ReportMod
     let identities = resolve_collector_identities(dir, lib)
     let result = std.json.object()
     let owners = std.buf.new<std.json.Value>()
+    let matched = Vec.new<MatchedChar>()
+    let char_guids = Vec.new<str>()
     let accounts = Vec.new<str>()
     let members = Map.new<str, str>()
     let mrows = sql.query_as<MemberRow>("SELECT guid, account FROM members", [])?
@@ -173,12 +379,64 @@ priv fn read_report(dir: str, topic: str, filter: str, now: i64, mode: ReportMod
             if c.guild.is_empty() && !info.guild.is_empty() { c.guild = info.guild.clone() }
         }
         if !matches_owner_filter(c, account, id_opt, filter) { continue }
-        if mode == .Standard && !account.is_empty() && !accounts.contains(account) { accounts.push(account.clone()) }
-        owners.push(owner_report(c.guid, account, c, id_opt, topic, now, mode)?)
+        if mode == .Standard && topic != "history" && !account.is_empty() && !accounts.contains(account) {
+            accounts.push(account.clone())
+        }
+        char_guids.push(c.guid.clone())
+        matched.push(MatchedChar { character: move c, account: move account, identity: move id_opt })
+    }
+    let need_history = topic == "history" || (topic == "all" && mode == .Standard)
+    let history_by_guid = if need_history && !char_guids.is_empty() {
+        load_history_by_guid(char_guids.view_of())?
+    } else {
+        Map.new<str, Vec<Record>>()
+    }
+    let scans_by_owner = if topic != "history" && !matched.is_empty() {
+        let scan_owners = Vec.with_capacity<str>(char_guids.len() + accounts.len())
+        let seen_owners = Set.new<str>()
+        for i in 0u64..char_guids.len() {
+            if seen_owners.insert(char_guids[i].clone()) {
+                scan_owners.push(char_guids[i].clone())
+            }
+        }
+        if mode == .Standard {
+            for i in 0u64..accounts.len() {
+                if seen_owners.insert(accounts[i].clone()) {
+                    scan_owners.push(accounts[i].clone())
+                }
+            }
+        }
+        load_scans_by_owner(scan_owners.view_of(), topic)?
+    } else {
+        Map.new<str, Vec<Scan>>()
+    }
+    for m in matched {
+        let owner = m.character.guid.clone()
+        owners.push(owner_report(
+            owner,
+            m.account,
+            m.character,
+            m.identity,
+            topic,
+            now,
+            mode,
+            scans_by_owner.get_view(owner),
+            history_by_guid.get_view(owner),
+        ))
     }
     if topic != "history" {
         for account in accounts {
-            let item = owner_report(account, account, Character {}, .None, topic, now, mode)?
+            let item = owner_report(
+                account,
+                account,
+                Character {},
+                .None,
+                topic,
+                now,
+                mode,
+                scans_by_owner.get_view(account),
+                .None,
+            )
             if jget(item, "data").len() > 0 { owners.push(move item) }
         }
     }
