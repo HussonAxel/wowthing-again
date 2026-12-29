@@ -24,6 +24,10 @@ public class ApiLeaderboard
     public short TitleCount { get; set; }
     public short ToyCount { get; set; }
 
+    public ApiLeaderboard()
+    {
+    }
+
     public ApiLeaderboard(string username, bool linkTo, UserLeaderboardSnapshot snapshot)
     {
         Username = username;
