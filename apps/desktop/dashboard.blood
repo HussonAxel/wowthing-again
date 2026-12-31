@@ -20,23 +20,23 @@ fn avatar(s: State, mut v: ui.View<Msg>, key: str, c: Character, size: f32) {
     }
 }
 
-// Overlapping faces with a ring of the card colour between them.
+// Overlapping faces with a ring of the page colour between them.
 fn avatar_stack(s: State, mut v: ui.View<Msg>, key: str, rows: Vec<u64>, size: f32) {
     let n = std.num.min<u64>(rows.len(), 4)
-    let step = size * 0.68
+    let step = size * 0.8
     let extra = rows.len() - n
     let cells = n + (if extra > 0 { 1u64 } else { 0u64 })
     if cells == 0 { return }
     v.stack(key, ui.Box { w: .Fixed(size + 4.0 + step * (cells - 1).to_f32()), h: .Fixed(size + 4.0) }) { mut v =>
         for i in 0..cells {
             v.row_ix(i, ui.Box { pad: ui.Insets { left: step * i.to_f32() } }) { mut v =>
-                let rim = v.style(ui.Style { bg: .Some(rgb(CARD)), corners: .Circle })
+                let rim = v.style(ui.Style { bg: .Some(rgb(BG)), corners: .Circle })
                 v.row("rim", ui.Box { style: rim, w: .Fixed(size + 4.0), h: .Fixed(size + 4.0), align: .Center, justify: .Center }) { mut v =>
                     if i < n { avatar(s, mut v, "a", s.library.rows[rows[i]], size) }
                     else {
                         let more = v.style(ui.Style { bg: .Some(rgb(RAISED)), corners: .Circle })
                         v.row("more", ui.Box { style: more, w: .Fixed(size), h: .Fixed(size), align: .Center, justify: .Center }) { mut v =>
-                            label(mut v, "t", "+$extra", size * 0.38, SOFT, F_MED)
+                            label(mut v, "t", "+$extra", T_META, SOFT, F_MED)
                         }
                     }
                 }
@@ -62,61 +62,80 @@ fn gold_text(s: State, copper: i64) -> str { grouped(s, copper / 10000) }
 
 // --- Character table ---
 
+priv const W_SMALL: f32 = 48.0
+priv const W_SCORE: f32 = 58.0
+priv const W_GOLD: f32 = 92.0
+priv const W_KEY: f32 = 44.0
+priv const W_SEEN: f32 = 92.0
+priv const W_PLACE: f32 = 220.0
+
 priv fn heading(s: State, mut v: ui.View<Msg>, key: str, by: Sort, name: str, width: ui.Sizing, right: bool) {
     let active = s.sort == by
     let st = v.style(ui.Style { radius: 6.0, hover_opacity: .Some(0.8) })
-    v.row(key, ui.Box { style: st, w: width, h: .Fixed(28.0), align: .Center, gap: 4.0, justify: if right { .End } else { .Start } }) { mut v =>
-        label(mut v, "t", name, 12.0, if active { WHITE } else { MUTED }, F_MED)
+    v.row(key, ui.Box { style: st, w: width, h: .Fixed(32.0), align: .Center, gap: 3.0, justify: if right { .End } else { .Start } }) { mut v =>
+        label(mut v, "t", name, T_META, if active { WHITE } else { MUTED }, F_MED)
         if active { icon(mut v, "g", if s.descending { .ArrowDown } else { .ArrowUp }, SOFT, 11.0) }
     }
     v.on_click(.Order(by))
+    if active { v.describe(ui.SELECTED, "") }
 }
 
-priv fn key_pill(mut v: ui.View<Msg>, key: str, level: i64, width: f32) {
-    v.row(key, ui.Box { w: .Fixed(width), align: .Center, justify: .End }) { mut v =>
-        if level > 0 { pill(mut v, "p", "+$level", ACCENT) } else { label(mut v, "none", "—", 13.0, FAINT, F_TEXT) }
-    }
+// A figure of the table; a missing one leaves a faint dash.
+priv fn figure(mut v: ui.View<Msg>, key: str, text: str, known: bool, width: f32) {
+    cell_right(mut v, key, if known { text } else { "—" }, .Fixed(width), T_BODY, if known { BODY } else { FAINT }, F_TEXT)
 }
 
 priv fn roster_row(s: State, mut v: ui.View<Msg>, i: u64, tw: f32) {
     let c = s.library.rows[i]
     let meta = match s.cache.meta.lookup(c.guid) { .Some(m) => m.clone(), .None => RosterMeta {} }
-    let place = if meta.realmName.is_empty() { trail(c.location) } else if c.location.is_empty() { meta.realmName.clone() } else { "${meta.realmName} · ${trail(c.location)}" }
-    let st = row_style(mut v, s.selected == i)
-    v.row_ix(i, ui.Box { align: .Center, h: .Fixed(54.0), style: st, gap: 12.0, pad: ui.Insets.xy(16.0, 0.0) }) { mut v =>
-        v.row("identity", ui.Box { align: .Center, gap: 11.0 }) { mut v =>
+    let selected = s.selected == i
+    let split = tw >= 980.0
+    let zone = if c.location.is_empty() { tr(s, "Unknown place", "Lieu inconnu") } else { trail(c.location) }
+    let under = if tw < 560.0 { zone.clone() } else if split {
+        let kind = wow_class_name(meta.classId, s.french)
+        if kind.is_empty() { meta.realmName.clone() } else if meta.realmName.is_empty() { kind } else { "$kind · ${meta.realmName}" }
+    } else if meta.realmName.is_empty() { zone.clone() } else if c.location.is_empty() { meta.realmName.clone() } else { "${meta.realmName} · $zone" }
+    let st = row_style(mut v, selected)
+    v.row_ix(i, ui.Box { align: .Center, h: .Fixed(54.0), style: st, gap: 12.0, pad: ui.Insets { right: 16.0 } }) { mut v =>
+        let mark = v.style(ui.Style { bg: .Some(if selected { rgb(ACCENT) } else { ui.Color.clear() }) })
+        v.rect("mark", ui.Box { w: .Fixed(4.0), h: .Fill, style: mark })
+        v.row("identity", ui.Box { align: .Center, gap: 12.0 }) { mut v =>
             avatar(s, mut v, "face", c, 32.0)
             v.col("text", ui.Box { gap: 1.0 }) { mut v =>
                 v.row("n", ui.Box { align: .Center, gap: 6.0 }) { mut v =>
-                    label(mut v, "name", nick(c), 13.5, WHITE, F_MED)
-                    if char_pinned(s, c) { icon(mut v, "pin", .Pin, MUTED, 11.0) }
+                    label(mut v, "name", nick(c), T_STRONG, WHITE, F_SEMI)
+                    if char_pinned(s, c) { icon(mut v, "pin", .Pin, MUTED, 12.0) }
                 }
-                cell(mut v, "place", if place.is_empty() { tr(s, "Unknown place", "Lieu inconnu") } else { place }, .Fill, 12.0, MUTED, F_TEXT)
+                if !under.is_empty() { cell(mut v, "place", under, .Fill, T_META, MUTED, F_TEXT) }
             }
         }
-        cell_right(mut v, "level", if c.level == 0 { "—" } else { "${c.level}" }, .Fixed(48.0), 13.0, 0xd6d6da, F_TEXT)
-        cell_right(mut v, "ilvl", if meta.equippedIlvl > 0 { "${meta.equippedIlvl}" } else { "—" }, .Fixed(48.0), 13.0, if meta.equippedIlvl > 0 { 0xd6d6da } else { FAINT }, F_TEXT)
+        if split { cell(mut v, "zone", zone, .Fixed(W_PLACE), T_BODY, SOFT, F_TEXT) }
+        figure(mut v, "level", "${c.level}", c.level > 0, W_SMALL)
+        figure(mut v, "ilvl", "${meta.equippedIlvl}", meta.equippedIlvl > 0, W_SMALL)
         if tw >= 740.0 {
             let score = std.num.max<i64>(meta.raiderIoScore, meta.mythicRating)
-            cell_right(mut v, "score", if score > 0 { grouped(s, score) } else { "—" }, .Fixed(58.0), 13.0, if score > 0 { 0xd6d6da } else { FAINT }, F_TEXT)
+            figure(mut v, "score", grouped(s, score), score > 0, W_SCORE)
         }
-        cell_right(mut v, "gold", gold_text(s, c.copper), .Fixed(82.0), 13.0, WHITE, F_MED)
-        key_pill(mut v, "key", active_key(c, s.now), 52.0)
-        if tw >= 560.0 { cell_right(mut v, "seen", elapsed(s, c.seen), .Fixed(92.0), 12.5, MUTED, F_TEXT) }
+        let level = active_key(c, s.now)
+        cell_right(mut v, "key", if level > 0 { "+$level" } else { "—" }, .Fixed(W_KEY), T_BODY, if level > 0 { WHITE } else { FAINT }, F_SEMI)
+        figure(mut v, "gold", gold_text(s, c.copper), true, W_GOLD)
+        if tw >= 560.0 { cell_right(mut v, "seen", elapsed(s, c.seen), .Fixed(W_SEEN), T_META, MUTED, F_TEXT) }
     }
     v.on_click(.Choose(i))
+    if selected { v.describe(ui.SELECTED, "") }
 }
 
 priv fn roster(s: State, mut v: ui.View<Msg>, tw: f32) {
-    table(mut v, "roster", rows_height(s.visible.len(), 54.0) + 39.0) { mut v =>
+    table(mut v, "roster", rows_height(s.visible.len(), 54.0) + 41.0) { mut v =>
         table_head(mut v) { mut v =>
             heading(s, mut v, "name", .Name, tr(s, "Character", "Personnage"), .Fill, false)
-            heading(s, mut v, "level", .Level, tr(s, "Level", "Niveau"), .Fixed(48.0), true)
-            heading(s, mut v, "ilvl", .Ilvl, "iLvl", .Fixed(48.0), true)
-            if tw >= 740.0 { th_right(mut v, "score", "M+", .Fixed(58.0)) }
-            heading(s, mut v, "gold", .Gold, tr(s, "Gold", "Or"), .Fixed(82.0), true)
-            heading(s, mut v, "key", .Key, tr(s, "Key", "Clé"), .Fixed(52.0), true)
-            if tw >= 560.0 { heading(s, mut v, "seen", .Seen, tr(s, "Last seen", "Vu"), .Fixed(92.0), true) }
+            if tw >= 980.0 { th(mut v, "zone", tr(s, "Location", "Position"), .Fixed(W_PLACE)) }
+            heading(s, mut v, "level", .Level, tr(s, "Level", "Niveau"), .Fixed(W_SMALL), true)
+            heading(s, mut v, "ilvl", .Ilvl, "iLvl", .Fixed(W_SMALL), true)
+            if tw >= 740.0 { th_right(mut v, "score", "M+", .Fixed(W_SCORE)) }
+            heading(s, mut v, "key", .Key, tr(s, "Key", "Clé"), .Fixed(W_KEY), true)
+            heading(s, mut v, "gold", .Gold, tr(s, "Gold", "Or"), .Fixed(W_GOLD), true)
+            if tw >= 560.0 { heading(s, mut v, "seen", .Seen, tr(s, "Last seen", "Dernière vue"), .Fixed(W_SEEN), true) }
         }
         v.scroll("rows", ui.Box { h: .Fill }) { mut v =>
             for k in 0..s.visible.len() {
@@ -124,8 +143,8 @@ priv fn roster(s: State, mut v: ui.View<Msg>, tw: f32) {
                 if k + 1 < s.visible.len() { rule_line(mut v, "line$k") }
             }
             if s.visible.is_empty() {
-                v.col("empty", ui.Box { align: .Center, gap: 14.0, pad: ui.Insets.all(40.0) }) { mut v =>
-                    label(mut v, "message", tr(s, "No matching characters", "Aucun personnage ne correspond"), 13.5, SOFT, F_TEXT)
+                v.col("empty", ui.Box { align: .Center, gap: 16.0, pad: ui.Insets.all(40.0) }) { mut v =>
+                    label(mut v, "message", tr(s, "No matching characters", "Aucun personnage ne correspond"), T_BODY, SOFT, F_TEXT)
                     button(mut v, "clear", .None, tr(s, "Clear filters", "Effacer les filtres"), .Plain, .Clear)
                 }
             }
@@ -133,10 +152,12 @@ priv fn roster(s: State, mut v: ui.View<Msg>, tw: f32) {
         rule_line(mut v, "foot-line")
         let total: i64 = 0
         for i in s.visible { total += s.library.rows[i].copper }
-        v.row("foot", ui.Box { h: .Fixed(38.0), align: .Center, pad: ui.Insets.xy(16.0, 0.0) }) { mut v =>
-            label(mut v, "n", tr(s, "${s.visible.len()} characters", "${s.visible.len()} personnages"), 12.0, MUTED, F_TEXT)
-            v.space()
-            label(mut v, "g", tr(s, "${gold_text(s, total)} gold", "${gold_text(s, total)} po"), 12.0, SOFT, F_MED)
+        // The sum sits under the gold column it adds up.
+        v.row("foot", ui.Box { h: .Fixed(40.0), align: .Center, gap: 12.0, pad: ui.Insets.xy(16.0, 0.0) }) { mut v =>
+            cell(mut v, "n", plural(s, s.visible.len().to_i64(), "character", "personnage"), .Fill, T_META, MUTED, F_TEXT)
+            label(mut v, "g", "Total", T_META, MUTED, F_TEXT)
+            v.row("sum", ui.Box { w: .Hug, min_w: W_GOLD, align: .Center, justify: .End }) { mut v => label(mut v, "a", gold_text(s, total), T_BODY, WHITE, F_SEMI) }
+            if tw >= 560.0 { v.spacer("under-seen", .Fixed(W_SEEN), .Fixed(1.0)) }
         }
     }
 }
@@ -144,18 +165,17 @@ priv fn roster(s: State, mut v: ui.View<Msg>, tw: f32) {
 // --- Character sheet ---
 
 priv fn fact(mut v: ui.View<Msg>, key: str, glyph: Glyph, name: str, value: str) {
-    v.row(key, ui.Box { align: .Center, gap: 9.0, h: .Fixed(30.0) }) { mut v =>
+    v.row(key, ui.Box { align: .Center, gap: 8.0, h: .Fixed(28.0) }) { mut v =>
         icon(mut v, "g", glyph, MUTED, 14.0)
-        cell(mut v, "n", name, .Fixed(96.0), 12.5, MUTED, F_TEXT)
-        cell_right(mut v, "v", if value.is_empty() { "—" } else { value }, .Fill, 13.0, 0xe2e2e6, F_MED)
+        label(mut v, "n", name, T_BODY, MUTED, F_TEXT)
+        cell_right(mut v, "v", if value.is_empty() { "—" } else { value }, .Fill, T_BODY, if value.is_empty() { FAINT } else { BODY }, F_MED)
     }
 }
 
-priv fn mini_stat(mut v: ui.View<Msg>, key: str, name: str, value: str) {
-    let st = v.style(ui.Style { bg: .Some(rgb(CARD)), border: .Some(rgb(LINE)), border_w: 1.0, radius: 9.0 })
-    v.col(key, ui.Box { style: st, gap: 5.0, pad: ui.Insets.xy(11.0, 9.0) }) { mut v =>
-        cell(mut v, "n", name, .Fill, 11.5, MUTED, F_TEXT)
-        label(mut v, "a", value, 19.0, WHITE, F_DISP)
+priv fn sheet_stat(mut v: ui.View<Msg>, key: str, name: str, value: str) {
+    v.col(key, ui.Box { gap: 2.0 }) { mut v =>
+        cell(mut v, "a", value, .Fill, 20.0, WHITE, F_DISP)
+        cell(mut v, "n", name, .Fill, T_META, SOFT, F_TEXT)
     }
 }
 
@@ -165,7 +185,10 @@ priv fn sheet_overview(s: State, mut v: ui.View<Msg>, c: Character) {
         let place = map_name(c.dungeon)
         if place.is_empty() { "+$key" } else { "+$key · $place" }
     } else if c.keystone > 0 { tr(s, "Expired", "Expirée") } else { tr(s, "None", "Aucune") }
-    v.col("facts", ui.Box { gap: 2.0 }) { mut v =>
+    vault_grid(s, mut v)
+    v.spacer("s1", .Fill, .Fixed(4.0))
+    rule_line(mut v, "l1")
+    v.col("facts", ui.Box {}) { mut v =>
         fact(mut v, "key", .Key, tr(s, "Keystone", "Clé"), key_text)
         fact(mut v, "place", .Map, tr(s, "Location", "Position"), trail(c.location))
         fact(mut v, "hearth", .House, tr(s, "Hearthstone", "Foyer"), c.hearth)
@@ -173,9 +196,6 @@ priv fn sheet_overview(s: State, mut v: ui.View<Msg>, c: Character) {
         fact(mut v, "time", .Hourglass, tr(s, "Played", "Temps de jeu"), played(s, c.played))
         fact(mut v, "seen", .Time, tr(s, "Last seen", "Dernière vue"), elapsed(s, c.seen))
     }
-    rule_line(mut v, "l1")
-    vault_grid(s, mut v)
-    rule_line(mut v, "l2")
     v.row("acts", ui.Box { gap: 8.0 }) { mut v =>
         let pinned = char_pinned(s, c)
         button(mut v, "pin", .Some(.Pin), if pinned { tr(s, "Unpin", "Détacher") } else { tr(s, "Pin", "Épingler") }, .Plain, .TogglePinChar(c.guid.clone()))
@@ -183,33 +203,35 @@ priv fn sheet_overview(s: State, mut v: ui.View<Msg>, c: Character) {
     }
 }
 
-// Three activities by three slots; an open slot shows its level.
+// Three activities by three slots; an open slot shows its level, a closed one how far it is.
 fn vault_grid(s: State, mut v: ui.View<Msg>) {
     let detail = s.cache.charDetail
     let open: i64 = 0
     for sl in detail.vault { if sl.threshold > 0 && sl.progress >= sl.threshold { open += 1 } }
-    card_title(mut v, tr(s, "Great Vault", "Grande chambre forte"), if detail.vault.is_empty() || detail.vaultExpired { "" } else { "$open/${detail.vault.len()}" }, no_action)
-    if detail.vault.is_empty() || detail.vaultExpired {
-        label(mut v, "vault-none", if detail.vaultExpired { tr(s, "Not seen since the weekly reset.", "Pas revu depuis la remise à zéro.") } else { tr(s, "No vault scan for this character.", "Aucun relevé pour ce personnage.") }, 12.5, MUTED, F_TEXT)
+    let empty = detail.vault.is_empty() || detail.vaultExpired
+    card_title(mut v, tr(s, "Great Vault", "Grande chambre forte"), "") { mut v =>
+        if !empty {
+            label(mut v, "open", "$open", 20.0, WHITE, F_DISP)
+            label(mut v, "of", tr(s, "of ${detail.vault.len()} open", "sur ${detail.vault.len()}"), T_BODY, MUTED, F_TEXT)
+        }
+    }
+    if empty {
+        label(mut v, "vault-none", if detail.vaultExpired { tr(s, "Not seen since the weekly reset.", "Pas revu depuis la remise à zéro.") } else { tr(s, "No vault scan for this character.", "Aucun relevé pour ce personnage.") }, T_BODY, MUTED, F_TEXT)
         return
     }
-    let kinds = [("raids", Glyph.Skull, tr(s, "Raids", "Raids")), ("dungeons", Glyph.Swords, tr(s, "Dungeons", "Donjons")), ("world", Glyph.Globe, tr(s, "World", "Monde"))]
-    for (kind, glyph, name) in kinds {
+    let kinds = [("raids", tr(s, "Raids", "Raids")), ("dungeons", tr(s, "Dungeons", "Donjons")), ("world", tr(s, "World", "Monde"))]
+    for (kind, name) in kinds {
         v.row("vault-$kind", ui.Box { align: .Center, gap: 6.0 }) { mut v =>
-            icon(mut v, "g", glyph, MUTED, 14.0)
-            cell(mut v, "n", name, .Fixed(62.0), 12.5, SOFT, F_TEXT)
+            cell(mut v, "n", name, .Fixed(66.0), T_BODY, SOFT, F_TEXT)
             for i in 0..detail.vault.len() {
                 let sl = detail.vault[i]
                 if sl.category != kind { continue }
                 let done = sl.threshold > 0 && sl.progress >= sl.threshold
-                let st = v.style(ui.Style {
-                    radius: 8.0, border_w: 1.0, bg: .Some(if done { blend(GREEN, CARD, 0.13) } else { rgb(INSET) }),
-                    border: .Some(if done { blend(GREEN, CARD, 0.35) } else { rgb(LINE) }),
-                })
-                v.row_at("slot", i, ui.Box { style: st, h: .Fixed(32.0), align: .Center, justify: .Center, gap: 5.0 }) { mut v =>
-                    icon(mut v, "g", if done { .Tick } else { .Lock }, if done { GREEN } else { FAINT }, 12.0)
+                let st = v.style(ui.Style { radius: 8.0, bg: .Some(if done { blend(GREEN, CARD, 0.20) } else { rgb(INSET) }) })
+                v.row_at("slot", i, ui.Box { style: st, h: .Fixed(40.0), align: .Center, justify: .Center, gap: 5.0 }) { mut v =>
+                    icon(mut v, "g", if done { .Tick } else { .Lock }, if done { GREEN } else { MUTED }, 13.0)
                     let text = if done && sl.level > 0 && kind == "dungeons" { "+${sl.level}" } else { "${std.num.min<i64>(sl.progress, sl.threshold)}/${sl.threshold}" }
-                    label(mut v, "t", text, 11.5, if done { WHITE } else { MUTED }, F_MED)
+                    label(mut v, "t", text, T_STRONG, if done { WHITE } else { SOFT }, if done { F_SEMI } else { F_TEXT })
                 }
             }
         }
@@ -247,7 +269,7 @@ fn quality_ink(quality: i64) -> u32 {
         4 => 0xb48cf2
         5 => 0xf0944c
         6 | 7 => 0xe0c589
-        _ => 0xd6d6da
+        _ => BODY
     }
 }
 
@@ -260,14 +282,14 @@ priv fn sheet_gear(s: State, mut v: ui.View<Msg>) {
     v.col("gear", ui.Box {}) { mut v =>
         for i in 0..gear.len() {
             let g = gear[i]
-            v.row_ix(i, ui.Box { align: .Center, gap: 9.0, h: .Fixed(33.0) }) { mut v =>
-                cell(mut v, "sl", slot_text(s, g.slot), .Fixed(74.0), 12.0, MUTED, F_TEXT)
-                dot(mut v, "q", quality_ink(g.quality), 6.0)
-                game_tile(mut v, s.icons, "i", item_icon(g.itemId), .Shield, 24.0)
-                cell(mut v, "nm", g.name, .Fill, 12.5, 0xe2e2e6, F_TEXT)
-                cell_right(mut v, "il", if g.ilvl > 0 { "${g.ilvl}" } else { "—" }, .Fixed(34.0), 12.5, WHITE, F_MED)
+            v.row_ix(i, ui.Box { align: .Center, gap: 10.0, h: .Fixed(36.0) }) { mut v =>
+                game_tile(mut v, s.icons, "i", item_icon(g.itemId), .Shield, 26.0)
+                // The name wears its quality colour, as in the game.
+                cell(mut v, "nm", g.name, .Fill, T_BODY, quality_ink(g.quality), F_MED)
+                cell_right(mut v, "sl", slot_text(s, g.slot), .Fixed(76.0), T_META, MUTED, F_TEXT)
+                figure(mut v, "il", "${g.ilvl}", g.ilvl > 0, 28.0)
             }
-            rule_line(mut v, "l$i")
+            if i + 1 < gear.len() { rule_line(mut v, "l$i") }
         }
     }
 }
@@ -288,17 +310,19 @@ fn difficulty_name(s: State, id: str) -> str {
 priv fn sheet_mythic(s: State, mut v: ui.View<Msg>, w: f32) {
     let d = s.cache.charDetail
     vault_grid(s, mut v)
+    v.spacer("s1", .Fill, .Fixed(4.0))
     rule_line(mut v, "l1")
     card_title(mut v, tr(s, "Best keys", "Meilleures clés"), "", no_action)
-    if d.runs.is_empty() { label(mut v, "r0", tr(s, "No timed key this season.", "Aucune clé cette saison."), 12.5, MUTED, F_TEXT) }
+    if d.runs.is_empty() { label(mut v, "r0", tr(s, "No timed key this season.", "Aucune clé cette saison."), T_BODY, MUTED, F_TEXT) }
     let top: i64 = 1
     for r in d.runs { top = std.num.max<i64>(top, r.level) }
     for i in 0..d.runs.len() {
         let r = d.runs[i]
-        v.row_at("run", i, ui.Box { align: .Center, gap: 10.0, h: .Fixed(26.0) }) { mut v =>
-            cell(mut v, "n", r.name, .Fill, 12.5, 0xe2e2e6, F_TEXT)
-            bar(mut v, "b", r.level.to_f32() / top.to_f32(), if r.late { 0x55555b } else { ACCENT }, w * 0.26, 5.0)
-            cell_right(mut v, "l", "+${r.level}", .Fixed(30.0), 12.5, if r.late { MUTED } else { WHITE }, F_MED)
+        v.row_at("run", i, ui.Box { align: .Center, gap: 10.0, h: .Fixed(28.0) }) { mut v =>
+            cell(mut v, "n", r.name, .Fill, T_BODY, BODY, F_TEXT)
+            if r.late { label(mut v, "late", tr(s, "over time", "hors délai"), T_META, MUTED, F_TEXT) }
+            bar(mut v, "b", r.level.to_f32() / top.to_f32(), if r.late { FAINT } else { ACCENT }, w * 0.22, 5.0)
+            cell_right(mut v, "l", "+${r.level}", .Fixed(30.0), T_BODY, if r.late { MUTED } else { WHITE }, F_MED)
         }
     }
     if d.lockouts.is_empty() { return }
@@ -306,10 +330,10 @@ priv fn sheet_mythic(s: State, mut v: ui.View<Msg>, w: f32) {
     card_title(mut v, tr(s, "Lockouts", "Verrouillages"), "${d.lockouts.len()}", no_action)
     for i in 0..d.lockouts.len() {
         let lo = d.lockouts[i]
-        v.col_at("lock", i, ui.Box { gap: 5.0 }) { mut v =>
+        v.col_at("lock", i, ui.Box { gap: 6.0, pad: ui.Insets.xy(0.0, 4.0) }) { mut v =>
             v.row("t", ui.Box { align: .Center, gap: 6.0 }) { mut v =>
-                cell(mut v, "n", lo.name, .Fill, 12.5, 0xe2e2e6, F_TEXT)
-                label(mut v, "d", difficulty_name(s, lo.difficulty), 11.5, MUTED, F_TEXT)
+                cell(mut v, "n", lo.name, .Fill, T_BODY, BODY, F_TEXT)
+                label(mut v, "d", difficulty_name(s, lo.difficulty), T_META, MUTED, F_TEXT)
                 label(mut v, "c", "${lo.defeated}/${lo.maxBosses}", 12.0, WHITE, F_MED)
             }
             block_bar(mut v, "b", lo.defeated, lo.maxBosses, level_ink(lo.defeated, lo.maxBosses), w)
@@ -323,8 +347,8 @@ priv fn sheet_progress(s: State, mut v: ui.View<Msg>, w: f32) {
         card_title(mut v, tr(s, "Professions", "Métiers"), "", no_action)
         for i in 0..d.profs.len() {
             let pr = d.profs[i]
-            v.row_at("prof", i, ui.Box { align: .Center, gap: 10.0, h: .Fixed(26.0) }) { mut v =>
-                cell(mut v, "n", pr.name, .Fill, 12.5, 0xe2e2e6, F_TEXT)
+            v.row_at("prof", i, ui.Box { align: .Center, gap: 10.0, h: .Fixed(28.0) }) { mut v =>
+                cell(mut v, "n", pr.name, .Fill, T_BODY, BODY, F_TEXT)
                 bar(mut v, "b", ratio(pr.skill, pr.maxSkill), level_ink(pr.skill, pr.maxSkill), w * 0.24, 5.0)
                 cell_right(mut v, "v", "${pr.skill}/${pr.maxSkill}", .Fixed(52.0), 12.0, SOFT, F_TEXT)
             }
@@ -332,13 +356,13 @@ priv fn sheet_progress(s: State, mut v: ui.View<Msg>, w: f32) {
         rule_line(mut v, "l1")
     }
     card_title(mut v, tr(s, "Reputations", "Réputations"), if d.reps.is_empty() { "" } else { "${d.reps.len()}" }, no_action)
-    if d.reps.is_empty() { label(mut v, "r0", tr(s, "No reputation scanned yet.", "Aucune réputation relevée."), 12.5, MUTED, F_TEXT) }
+    if d.reps.is_empty() { label(mut v, "r0", tr(s, "No reputation scanned yet.", "Aucune réputation relevée."), T_BODY, MUTED, F_TEXT) }
     for i in 0..d.reps.len() {
         let r = d.reps[i]
-        v.col_at("rep", i, ui.Box { gap: 5.0, pad: ui.Insets.xy(0.0, 3.0) }) { mut v =>
+        v.col_at("rep", i, ui.Box { gap: 6.0, pad: ui.Insets.xy(0.0, 4.0) }) { mut v =>
             v.row("t", ui.Box { align: .Center, gap: 6.0 }) { mut v =>
-                cell(mut v, "n", r.name, .Fill, 12.5, 0xe2e2e6, F_TEXT)
-                label(mut v, "s", r.standing, 11.5, MUTED, F_TEXT)
+                cell(mut v, "n", r.name, .Fill, T_BODY, BODY, F_TEXT)
+                label(mut v, "s", r.standing, T_META, MUTED, F_TEXT)
             }
             if r.maxVal > 0 { bar(mut v, "b", ratio(r.value, r.maxVal), ACCENT, w, 4.0) }
         }
@@ -347,7 +371,7 @@ priv fn sheet_progress(s: State, mut v: ui.View<Msg>, w: f32) {
 
 priv fn details(s: State, mut v: ui.View<Msg>, width: f32) {
     let shell = card(mut v)
-    let inner = width - 38.0
+    let inner = width - 32.0
     v.col("details", ui.Box { style: shell, w: .Fixed(width), h: .Fill }) { mut v =>
         if s.visible.is_empty() {
             empty_rows(mut v, tr(s, "Select a character", "Sélectionnez un personnage"))
@@ -355,38 +379,40 @@ priv fn details(s: State, mut v: ui.View<Msg>, width: f32) {
         }
         let c = s.library.rows[s.selected]
         let meta = match s.cache.meta.lookup(c.guid) { .Some(m) => m.clone(), .None => RosterMeta {} }
-        v.col("id", ui.Box { gap: 14.0, pad: ui.Insets { left: 18.0, right: 18.0, top: 18.0 } }) { mut v =>
-            v.row("who", ui.Box { align: .Center, gap: 13.0 }) { mut v =>
-                avatar(s, mut v, "face", c, 48.0)
-                v.col("t", ui.Box { gap: 3.0 }) { mut v =>
-                    cell(mut v, "name", nick(c), .Fill, 18.0, WHITE, F_HEAD)
+        // The band takes the character's own colour: whose sheet this is, seen before it is read.
+        let band = v.style(ui.Style { bg: .Some(blend(char_color(s, c), CARD, 0.06)) })
+        v.col("id", ui.Box { style: band, gap: 16.0, pad: ui.Insets.all(16.0) }) { mut v =>
+            v.row("who", ui.Box { align: .Center, gap: 12.0 }) { mut v =>
+                avatar(s, mut v, "face", c, 52.0)
+                v.col("t", ui.Box { gap: 2.0 }) { mut v =>
+                    cell(mut v, "name", nick(c), .Fill, 20.0, WHITE, F_HEAD)
+                    v.describe_heading()
                     let kind = wow_class_name(meta.classId, s.french)
                     let line = if kind.is_empty() { meta.realmName.clone() } else if meta.realmName.is_empty() { kind.clone() } else { "$kind · ${meta.realmName}" }
-                    cell(mut v, "sub", if line.is_empty() { tr(s, "Level ${c.level}", "Niveau ${c.level}") } else { line }, .Fill, 12.5, SOFT, F_TEXT)
+                    cell(mut v, "sub", if line.is_empty() { tr(s, "Level ${c.level}", "Niveau ${c.level}") } else { line }, .Fill, T_BODY, SOFT, F_TEXT)
                 }
             }
-            let tray = v.style(ui.Style { bg: .Some(rgb(INSET)), radius: 12.0 })
-            v.row("stats", ui.Box { style: tray, gap: 3.0, pad: ui.Insets.all(3.0) }) { mut v =>
-                mini_stat(mut v, "lvl", tr(s, "Level", "Niveau"), if c.level > 0 { "${c.level}" } else { "—" })
-                mini_stat(mut v, "ilvl", "iLvl", if meta.equippedIlvl > 0 { "${meta.equippedIlvl}" } else { "—" })
+            v.row("stats", ui.Box { gap: 12.0 }) { mut v =>
+                sheet_stat(mut v, "lvl", tr(s, "Level", "Niveau"), if c.level > 0 { "${c.level}" } else { "—" })
+                sheet_stat(mut v, "ilvl", "iLvl", if meta.equippedIlvl > 0 { "${meta.equippedIlvl}" } else { "—" })
                 let score = std.num.max<i64>(meta.raiderIoScore, meta.mythicRating)
-                mini_stat(mut v, "rio", "Score M+", if score > 0 { grouped(s, score) } else { "—" })
+                sheet_stat(mut v, "rio", tr(s, "M+ score", "Score M+"), if score > 0 { grouped(s, score) } else { "—" })
             }
-            v.row("purse", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
-                icon(mut v, "g", .Gold, AMBER, 15.0)
-                label(mut v, "a", gold_text(s, c.copper), 14.0, WHITE, F_SEMI)
-                label(mut v, "u", tr(s, "gold  ${c.copper / 100 % 100}s ${c.copper % 100}c", "po  ${c.copper / 100 % 100} pa ${c.copper % 100} pc"), 12.0, MUTED, F_TEXT)
+            v.row("purse", ui.Box { align: .Center, gap: 6.0 }) { mut v =>
+                icon(mut v, "g", .Gold, ACCENT, 15.0)
+                label(mut v, "a", gold_text(s, c.copper), T_STRONG, WHITE, F_SEMI)
+                label(mut v, "u", tr(s, "gold  ${c.copper / 100 % 100}s ${c.copper % 100}c", "po  ${c.copper / 100 % 100} pa ${c.copper % 100} pc"), T_META, SOFT, F_TEXT)
             }
         }
-        v.col("tabs", ui.Box { pad: ui.Insets { left: 10.0, right: 10.0, top: 8.0 } }) { mut v =>
+        v.col("tabs", ui.Box { pad: ui.Insets { left: 6.0, right: 6.0, top: 4.0 } }) { mut v =>
             tab_bar(mut v, "bar") { mut v =>
-                tab(mut v, "t-ov", .None, "Infos", s.char_tab == .Overview, .SetCharTab(.Overview))
-                tab(mut v, "t-gr", .None, tr(s, "Gear", "Stuff"), s.char_tab == .Gear, .SetCharTab(.Gear))
-                tab(mut v, "t-mp", .None, "M+", s.char_tab == .Mythic, .SetCharTab(.Mythic))
-                tab(mut v, "t-rp", .None, "Rep.", s.char_tab == .Progress, .SetCharTab(.Progress))
+                tab(mut v, "t-ov", tr(s, "Info", "Infos"), s.char_tab == .Overview, .SetCharTab(.Overview))
+                tab(mut v, "t-gr", tr(s, "Gear", "Équipement"), s.char_tab == .Gear, .SetCharTab(.Gear))
+                tab(mut v, "t-mp", "M+", s.char_tab == .Mythic, .SetCharTab(.Mythic))
+                tab(mut v, "t-rp", tr(s, "Reputations", "Réputations"), s.char_tab == .Progress, .SetCharTab(.Progress))
             }
         }
-        v.scroll("sheet", ui.Box { h: .Fill, pad: ui.Insets.xy(18.0, 14.0), gap: 10.0 }) { mut v =>
+        v.scroll("sheet", ui.Box { h: .Fill, pad: ui.Insets { left: 16.0, right: 16.0, top: 12.0, bottom: 16.0 }, gap: 8.0 }) { mut v =>
             if s.background && s.cache.charDetail.loadedGuid != c.guid {
                 empty_rows(mut v, tr(s, "Loading character…", "Chargement du personnage…"))
                 return
@@ -407,11 +433,11 @@ priv fn draw_roster_page(s: State, mut v: ui.View<Msg>, w: f32) {
     let sub = tr(s, "${s.visible.len()} shown · sorted by ${sort_text(s)}", "${s.visible.len()} affichés · triés par ${sort_text(s)}")
     if nameless > 0 { sub = tr(s, "$sub · $nameless without a name until Battle.net is synced", "$sub · $nameless sans nom tant que Battle.net n’est pas synchronisé") }
     page_head(mut v, page_title(s), sub) { mut v =>
-        search_box(mut v, "find", SearchSpec { hint: tr(s, "Name, realm, zone…", "Nom, royaume, zone…"), value: s.search.clone() }, search_msg, .Search(""))
+        search_box(mut v, "find", SearchSpec { clear: tr(s, "Clear", "Effacer"), hint: tr(s, "Name, realm, zone…", "Nom, royaume, zone…"), value: s.search.clone() }, search_msg, .Search(""))
     }
     v.row("contents", ui.Box { h: .Fill, gap: GAP }) { mut v =>
         let sheet = w >= 780.0
-        let panel_w: f32 = if w >= 1060.0 { 344.0 } else { 316.0 }
+        let panel_w: f32 = if w >= 1400.0 { 400.0 } else if w >= 1060.0 { 352.0 } else { 324.0 }
         roster(s, mut v, if sheet { w - panel_w - GAP } else { w })
         if sheet { details(s, mut v, panel_w) }
     }
@@ -428,21 +454,19 @@ priv fn sort_text(s: State) -> str {
     }
 }
 
-priv fn notice(mut v: ui.View<Msg>, key: str, glyph: Glyph, text: str, ink: u32) {
-    let st = v.style(ui.Style { bg: .Some(blend(ink, BG, 0.10)), border: .Some(blend(ink, BG, 0.28)), border_w: 1.0, radius: 10.0 })
-    v.row(key, ui.Box { style: st, h: .Fixed(40.0), align: .Center, gap: 10.0, pad: ui.Insets { left: 13.0, right: 8.0 } }) { mut v =>
+priv fn notice(s: State, mut v: ui.View<Msg>, key: str, glyph: Glyph, text: str, ink: u32) {
+    let st = v.style(ui.Style { bg: .Some(blend(ink, BG, 0.10)), radius: 10.0 })
+    v.row(key, ui.Box { style: st, h: .Fixed(40.0), align: .Center, gap: 10.0, pad: ui.Insets { left: 12.0, right: 4.0 } }) { mut v =>
         icon(mut v, "g", glyph, ink, 15.0)
-        cell(mut v, "t", text, .Fill, 13.0, 0xe2e2e6, F_TEXT)
-        let x = v.style(ui.Style { radius: 6.0, hover_bg: .Some(rgb(RAISED)) })
-        v.row("x", ui.Box { style: x, w: .Fixed(24.0), h: .Fixed(24.0), align: .Center, justify: .Center }) { mut v => icon(mut v, "g", .Close, SOFT, 13.0) }
-        v.on_click(.DismissNotice)
+        cell(mut v, "t", text, .Fill, 13.0, BODY, F_TEXT)
+        icon_button(mut v, "x", .Close, tr(s, "Dismiss", "Fermer"), .DismissNotice)
     }
 }
 
 fn draw(s: State, mut v: ui.View<Msg>) {
     let width = v.width()
     let wide = (width >= 1100.0) != s.menu
-    let main_w = width - (if wide { SIDE_W } else { RAIL_W }) - 1.0
+    let main_w = width - (if wide { SIDE_W } else { RAIL_W })
     let pad: f32 = if main_w < 900.0 { 20.0 } else { 28.0 }
     let w = main_w - pad * 2.0
     let base = v.style(ui.Style { bg: .Some(rgb(BG)) })
@@ -450,11 +474,10 @@ fn draw(s: State, mut v: ui.View<Msg>) {
         v.row("app", ui.Box { h: .Fill }) { mut v =>
             sidebar(s, mut v, wide)
             v.col("main", ui.Box { h: .Fill }) { mut v =>
-                header(s, mut v, main_w)
-                v.col("body", ui.Box { h: .Fill, gap: 18.0, pad: ui.Insets { left: pad, right: pad, top: 20.0, bottom: if !s.importing && s.page == .Everything { 0.0 } else { 20.0 } } }) { mut v =>
-                    if !s.warning.is_empty() { notice(mut v, "warning", .Alert, s.warning, AMBER) }
-                    if !s.sync_error.is_empty() { notice(mut v, "sync-err", .Alert, s.sync_error, RED) }
-                    else if !s.sync_status.is_empty() { notice(mut v, "sync-ok", if s.sync_busy { .Refresh } else { .Done }, s.sync_status, if s.sync_busy { AMBER } else { GREEN }) }
+                v.col("body", ui.Box { h: .Fill, gap: 18.0, pad: ui.Insets { left: pad, right: pad, top: 24.0, bottom: if !s.importing && s.page == .Everything { 0.0 } else { 20.0 } } }) { mut v =>
+                    if !s.warning.is_empty() { notice(s, mut v, "warning", .Alert, s.warning, AMBER) }
+                    if !s.sync_error.is_empty() { notice(s, mut v, "sync-err", .Alert, s.sync_error, RED) }
+                    else if !s.sync_status.is_empty() { notice(s, mut v, "sync-ok", if s.sync_busy { .Refresh } else { .Done }, s.sync_status, if s.sync_busy { BLUE } else { GREEN }) }
                     if s.importing { draw_sync_page(s, mut v, w) }
                     else {
                         match s.page {

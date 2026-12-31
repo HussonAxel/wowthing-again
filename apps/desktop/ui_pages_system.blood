@@ -10,7 +10,6 @@ fn bnet_cb_msg(move v: str) -> Msg { .BnetCallbackInput(move v) }
 
 struct SourceRow {
     key: str
-    glyph: Glyph
     name: str
     detail: str
     state: str
@@ -23,84 +22,153 @@ priv fn source_rows(s: State) -> Vec<SourceRow> {
     let never = tr(s, "Not synced", "Non synchronisé")
     [
         SourceRow {
-            key: "lua", glyph: .Folder, name: "WoWthing Collector", ok: st.collectorPresent,
+            key: "lua", name: "WoWthing Collector", ok: st.collectorPresent,
             detail: tr(s, "Bags, gold, keys and quests from the addon", "Sacs, or, clés et quêtes relevés par l’addon"),
             state: if st.collectorPresent { tr(s, "${st.collectorChars} characters", "${st.collectorChars} personnages") } else { tr(s, "Not imported", "Non importé") },
         },
         SourceRow {
-            key: "cat", glyph: .Book, name: tr(s, "Public catalog", "Catalogue public"), ok: st.catalogPresent && st.catalogFiles >= 10,
+            key: "cat", name: tr(s, "Public catalog", "Catalogue public"), ok: st.catalogPresent && st.catalogFiles >= 10,
             detail: tr(s, "Names, sets, vendors and achievements", "Noms, ensembles, marchands et hauts faits"),
-            state: if st.catalogPresent { "${st.catalogLocale} · ${st.catalogFiles}/10" } else { move never.clone() }, msg: .Some(.TriggerSync(.Catalog)),
+            state: if st.catalogPresent { if st.catalogFiles >= 10 { locale_name(st.catalogLocale) } else { tr(s, "${st.catalogFiles} of 10 files", "${st.catalogFiles} fichiers sur 10") } } else { move never.clone() }, msg: .Some(.TriggerSync(.Catalog)),
         },
         SourceRow {
-            key: "acc", glyph: .Person, name: tr(s, "Battle.net account", "Compte Battle.net"), ok: st.bnetAccountChars > 0,
-            detail: tr(s, "Mounts, pets, toys and the character list", "Montures, mascottes, jouets et liste des personnages"),
+            key: "acc", name: tr(s, "Battle.net account", "Compte Battle.net"), ok: st.bnetAccountChars > 0,
+            detail: tr(s, "Mounts, pets, toys, character list", "Montures, mascottes, jouets, liste des personnages"),
             state: if st.bnetAccountChars > 0 { tr(s, "${st.bnetAccountChars} characters", "${st.bnetAccountChars} personnages") } else { move never.clone() }, msg: .Some(.TriggerSync(.BnetAccount)),
         },
         SourceRow {
-            key: "chars", glyph: .People, name: tr(s, "Character profiles", "Fiches des personnages"), ok: st.bnetSyncedChars > 0,
+            key: "chars", name: tr(s, "Character profiles", "Fiches des personnages"), ok: st.bnetSyncedChars > 0,
             detail: tr(s, "Gear, reputations, professions and raids", "Équipement, réputations, métiers et raids"),
             state: if st.bnetSyncedChars > 0 { tr(s, "${st.bnetSyncedChars} complete", "${st.bnetSyncedChars} complètes") } else { move never.clone() }, msg: .Some(.TriggerSync(.BnetChars)),
         },
         SourceRow {
-            key: "world", glyph: .Globe, name: tr(s, "World and WoW Token", "Monde et jeton WoW"), ok: st.worldSynced,
+            key: "world", name: tr(s, "World and WoW Token", "Monde et jeton WoW"), ok: st.worldSynced,
             detail: tr(s, "World quests, delves and token price", "Expéditions, gouffres et prix du jeton"),
-            state: if st.worldSynced && st.tokenGold > 0 { tr(s, "${grouped(s, st.tokenGold)} g", "${grouped(s, st.tokenGold)} po") } else if st.worldSynced { tr(s, "Synced", "Synchronisé") } else { move never.clone() },
+            state: if st.worldSynced && st.tokenGold > 0 { tr(s, "Token at ${grouped(s, st.tokenGold)} g", "Jeton à ${grouped(s, st.tokenGold)} po") } else if st.worldSynced { tr(s, "Synced", "Synchronisé") } else { move never.clone() },
             msg: .Some(.TriggerSync(.World)),
         },
         SourceRow {
-            key: "auc", glyph: .Gavel, name: tr(s, "Auction house", "Hôtel des ventes"), ok: st.auctionMarkets > 0,
+            key: "auc", name: tr(s, "Auction house", "Hôtel des ventes"), ok: st.auctionMarkets > 0,
             detail: tr(s, "Prices on your realms", "Prix relevés sur vos royaumes"),
             state: if st.auctionMarkets > 0 { tr(s, "${st.auctionMarkets} markets · ${grouped(s, st.auctionItems)} items", "${st.auctionMarkets} marchés · ${grouped(s, st.auctionItems)} objets") } else { move never.clone() },
             msg: .Some(.TriggerSync(.Auctions)),
         },
         SourceRow {
-            key: "med", glyph: .Image, name: "Portraits", ok: st.mediaFiles > 0,
+            key: "med", name: "Portraits", ok: st.mediaFiles > 0,
             detail: tr(s, "Character portraits kept on this computer", "Portraits gardés sur cet ordinateur"),
             state: if st.mediaFiles > 0 { tr(s, "${st.mediaFiles} files", "${st.mediaFiles} fichiers") } else { move never.clone() }, msg: .Some(.TriggerSync(.Media)),
         },
     ]
 }
 
-priv fn section_card(mut v: ui.View<Msg>, key: str, title: str, text: str, body: |mut ui.View<Msg>| -> ()) {
+// Languages name themselves, so everyone finds their own.
+priv fn locale_name(code: str) -> str {
+    match code {
+        "frFR" => "Français"
+        "enUS" => "English"
+        "deDE" => "Deutsch"
+        "esES" => "Español"
+        "itIT" => "Italiano"
+        "ptBR" => "Português"
+        "ruRU" => "Русский"
+        _ => code.clone()
+    }
+}
+
+struct StepSpec {
+    key: str
+    number: str
+    title: str
+    text: str
+    done: bool
+    // The step to do next: the only one whose number is lit.
+    current: bool
+    glyph: Glyph
+    state: str
+    ink: u32
+}
+
+priv fn step_card(mut v: ui.View<Msg>, spec: StepSpec, body: |mut ui.View<Msg>| -> ()) {
     let st = card(mut v)
-    v.col(key, ui.Box { style: st, gap: 14.0, pad: ui.Insets { left: 20.0, right: 20.0, top: 16.0, bottom: 20.0 } }) { mut v =>
-        v.col("h", ui.Box { gap: 3.0 }) { mut v =>
-            label(mut v, "t", title, 15.0, WHITE, F_SEMI)
-            if !text.is_empty() { label(mut v, "d", text, 13.0, MUTED, F_TEXT) }
+    v.col(spec.key, ui.Box { style: st, gap: 16.0, pad: ui.Insets { left: 20.0, right: 20.0, top: 16.0, bottom: 20.0 } }) { mut v =>
+        v.col("h", ui.Box { gap: 8.0 }) { mut v =>
+            v.row("r", ui.Box { align: .Center, gap: 10.0, min_h: 26.0 }) { mut v =>
+                let mark = v.style(ui.Style { bg: .Some(rgb(if spec.current { ACCENT } else { INSET })), corners: .Circle })
+                v.row("n", ui.Box { style: mark, w: .Fixed(26.0), h: .Fixed(26.0), align: .Center, justify: .Center }) { mut v =>
+                    if spec.done { icon(mut v, "g", .Tick, GREEN, 14.0) }
+                    else { label(mut v, "t", spec.number, T_BODY, if spec.current { ON_ACCENT } else { SOFT }, F_SEMI) }
+                }
+                label(mut v, "t", spec.title, T_TITLE, WHITE, F_SEMI)
+                v.describe_heading()
+                v.space()
+                status_pill(mut v, "s", spec.glyph, spec.state, spec.ink)
+            }
+            if !spec.text.is_empty() { label(mut v, "d", spec.text, T_BODY, SOFT, F_TEXT) }
         }
         body(mut v)
     }
 }
 
-priv fn sources_card(s: State, mut v: ui.View<Msg>, wide: bool) {
+priv fn import_step(s: State, mut v: ui.View<Msg>, current: bool) {
+    let st = s.cache.status
+    let picked = !s.path.trim().is_empty()
+    step_card(mut v, StepSpec {
+        key: "setup", number: "1", title: tr(s, "Import the addon file", "Importer le fichier de l’addon"),
+        text: tr(s, "Log out of WoW with WoWthing Collector enabled, then choose the file it saved.", "Déconnectez-vous de WoW avec WoWthing Collector actif, puis choisissez le fichier enregistré."),
+        done: st.collectorPresent, current,
+        glyph: if st.collectorPresent { .Done } else { .Todo }, ink: if st.collectorPresent { GREEN } else { MUTED },
+        state: if st.collectorPresent { tr(s, "${st.collectorChars} characters", "${st.collectorChars} personnages") } else { tr(s, "Not imported", "Non importé") },
+    }) { mut v =>
+        v.col("form", ui.Box { gap: 8.0 }) { mut v =>
+            v.row("file", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+                let input = field_style(mut v, s.path)
+                v.field("path", "…/SavedVariables/WoWthing_Collector.lua", s.path, ui.FieldSpec { style: input, h: .Fixed(34.0) }, path_msg)
+                // Importing needs a file: until one is named, choosing it is the main action.
+                button(mut v, "browse", .Some(.Folder), tr(s, "Browse", "Parcourir"), if current && !picked { .Primary } else { .Plain }, .Browse)
+                button(mut v, "confirm", .Some(.Upload), tr(s, "Import", "Importer"), if current && picked { .Primary } else { .Plain }, .Import)
+            }
+            if !s.form_error.is_empty() {
+                v.row("err", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+                    icon(mut v, "g", .Alert, RED, 15.0)
+                    label(mut v, "error", s.form_error, T_BODY, RED, F_MED)
+                    v.describe_live_polite()
+                }
+            }
+        }
+    }
+}
+
+priv fn sources_step(s: State, mut v: ui.View<Msg>, current: bool) {
     let rows = source_rows(s)
     let ready: i64 = 0
     for r in rows { if r.ok { ready += 1 } }
-    let st = card(mut v)
-    v.col("sources", ui.Box { style: st }) { mut v =>
-        v.row("h", ui.Box { align: .Center, h: .Fixed(58.0), gap: 14.0, pad: ui.Insets.xy(20.0, 0.0) }) { mut v =>
-            label(mut v, "t", tr(s, "Sources", "Sources"), 15.0, WHITE, F_SEMI)
-            v.space()
-            label(mut v, "n", tr(s, "$ready of ${rows.len()} ready", "$ready sur ${rows.len()} prêtes"), 12.5, MUTED, F_TEXT)
-            block_bar(mut v, "b", ready, rows.len().to_i64(), if ready == rows.len().to_i64() { GREEN } else { BLUE }, 140.0)
-        }
-        for i in 0..rows.len() {
-            let r = rows[i]
-            rule_line(mut v, "l$i")
-            let hover = row_style(mut v, false)
-            v.row_ix(i, ui.Box { style: hover, align: .Center, h: .Fixed(58.0), gap: 14.0, pad: ui.Insets { left: 20.0, right: 14.0 } }) { mut v =>
-                plain_tile(mut v, "g", r.glyph, 34.0)
-                v.col("t", ui.Box { gap: 2.0 }) { mut v =>
-                    cell(mut v, "n", r.name, .Fill, 13.5, WHITE, F_MED)
-                    cell(mut v, "d", r.detail, .Fill, 12.0, MUTED, F_TEXT)
-                }
-                status_pill(mut v, "s", if r.ok { .Done } else { .Todo }, r.state, if r.ok { GREEN } else { MUTED })
-                v.row("a", ui.Box { w: .Fixed(if wide { 126.0 } else { 34.0 }), justify: .End }) { mut v =>
-                    if r.msg is .Some(m) {
-                        button(mut v, "go", .Some(.Refresh), if wide { tr(s, "Update", "Actualiser") } else { "" }, .Plain, m.clone())
-                    } else {
-                        button(mut v, "go", .Some(.Folder), if wide { tr(s, "Choose", "Choisir") } else { "" }, .Plain, .Browse)
+    let all = ready == rows.len().to_i64()
+    step_card(mut v, StepSpec {
+        key: "sources", number: "3", title: tr(s, "Refresh the sources", "Actualiser les sources"),
+        text: tr(s, "Update them one by one here, or all at once from the top of the page.", "Actualisez-les une par une ici, ou toutes à la fois en haut de la page."),
+        done: all, current: current && !all,
+        glyph: if all { .Done } else { .Todo }, ink: if all { GREEN } else { MUTED },
+        state: tr(s, "$ready of ${rows.len()} ready", if ready <= 1 { "$ready prête sur ${rows.len()}" } else { "$ready prêtes sur ${rows.len()}" }),
+    }) { mut v =>
+        v.col("rows", ui.Box {}) { mut v =>
+            for i in 0..rows.len() {
+                let r = rows[i]
+                if i > 0 { rule_line(mut v, "l$i") }
+                v.row_ix(i, ui.Box { align: .Center, h: .Fixed(56.0), gap: 12.0 }) { mut v =>
+                    icon(mut v, "g", if r.ok { .Done } else { .Todo }, if r.ok { GREEN } else { MUTED }, 18.0)
+                    v.col("t", ui.Box { gap: 2.0 }) { mut v =>
+                        v.row("r", ui.Box { align: .Center, gap: 12.0 }) { mut v =>
+                            cell(mut v, "n", r.name, .Fill, T_STRONG, WHITE, F_MED)
+                            label(mut v, "s", r.state, T_BODY, if r.ok { BODY } else { MUTED }, F_TEXT)
+                        }
+                        cell(mut v, "d", r.detail, .Fill, T_META, MUTED, F_TEXT)
+                    }
+                    v.row("a", ui.Box { w: .Fixed(124.0), justify: .End }) { mut v =>
+                        if r.msg is .Some(m) {
+                            button(mut v, "go", .Some(.Refresh), tr(s, "Update", "Actualiser"), .Ghost, m.clone())
+                        } else {
+                            button(mut v, "go", .Some(.Folder), tr(s, "Choose", "Choisir"), .Ghost, .Browse)
+                        }
                     }
                 }
             }
@@ -115,89 +183,138 @@ priv fn login_state(s: State) -> (Glyph, str, u32) {
     (.Todo, tr(s, "Not set up", "Non configuré"), MUTED)
 }
 
-fn draw_sync_page(s: State, mut v: ui.View<Msg>, w: f32) {
+priv fn bnet_step(s: State, mut v: ui.View<Msg>, current: bool) {
     let st = s.cache.status
-    page_head(mut v, page_title(s), tr(s, "Everything stays on this computer", "Tout reste sur cet ordinateur")) { mut v =>
-        button(mut v, "sync-all", .Some(.Refresh), tr(s, "Sync everything", "Tout synchroniser"), .Primary, .TriggerSync(.All))
-    }
-    v.scroll("sync-scroll", ui.Box { h: .Fill, gap: GAP, pad: ui.Insets { bottom: 20.0 } }) { mut v =>
-        section_card(mut v, "setup", tr(s, "Import the addon file", "Importer le fichier de l’addon"),
-            tr(s, "Log out of WoW with WoWthing Collector enabled, then choose the file it saved.", "Déconnectez-vous de WoW avec WoWthing Collector actif, puis choisissez le fichier enregistré.")) { mut v =>
-            v.row("file", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
-                let input = field_style(mut v, s.path)
-                v.field("path", "_retail_/WTF/Account/…/SavedVariables/WoWthing_Collector.lua", s.path, ui.FieldSpec { style: input, h: .Fixed(34.0) }, path_msg)
-                button(mut v, "browse", .Some(.Folder), tr(s, "Browse", "Parcourir"), .Plain, .Browse)
-                button(mut v, "confirm", .Some(.Upload), tr(s, "Import", "Importer"), .Primary, .Import)
-            }
-            if !s.form_error.is_empty() {
-                v.row("err", ui.Box { align: .Center, gap: 7.0 }) { mut v =>
-                    icon(mut v, "g", .Alert, RED, 15.0)
-                    label(mut v, "error", s.form_error, 13.0, RED, F_MED)
-                }
-            }
-        }
-        sources_card(s, mut v, w >= 820.0)
-        section_card(mut v, "bnet", tr(s, "Battle.net connection", "Connexion Battle.net"),
-            tr(s, "Create a client on develop.battle.net and add the redirect address below to it. Your keys never leave this computer.",
-                "Créez un client sur develop.battle.net et ajoutez-y l’adresse de redirection ci-dessous. Vos clés ne quittent pas cet ordinateur.")) { mut v =>
-            let (glyph, text, ink) = login_state(s)
-            v.row("state", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
-                status_pill(mut v, "p", glyph, text, ink)
-                if st.bnetUserValid && st.bnetUserExpiresIn > 0 { label(mut v, "e", tr(s, "expires in ${duration_short(s, st.bnetUserExpiresIn)}", "expire dans ${duration_short(s, st.bnetUserExpiresIn)}"), 12.5, MUTED, F_TEXT) }
-            }
+    let (glyph, text, ink) = login_state(s)
+    let pasting = !s.bnet_auth_url.is_empty() || st.bnetPendingLogin
+    step_card(mut v, StepSpec {
+        key: "bnet", number: "2", title: tr(s, "Connect Battle.net", "Connecter Battle.net"),
+        text: tr(s, "Create a client on develop.battle.net and add the redirect address below to it. Your keys never leave this computer.",
+            "Créez un client sur develop.battle.net et ajoutez-y l’adresse de redirection ci-dessous. Vos clés ne quittent pas cet ordinateur."),
+        done: st.bnetUserValid, current, glyph, ink,
+        state: if st.bnetUserValid && st.bnetUserExpiresIn > 0 {
+            tr(s, "$text, expires in ${duration_short(s, st.bnetUserExpiresIn)}", "$text, expire dans ${duration_short(s, st.bnetUserExpiresIn)}")
+        } else { move text },
+    }) { mut v =>
+        v.col("client", ui.Box { gap: 12.0 }) { mut v =>
             let id_style = field_style(mut v, s.bnet_id_input)
             // Typed secrets are not drawn: the text takes the colour of its field.
             let typed = s.bnet_secret_input.len()
             let hidden = v.style(ui.Style {
                 color: .Some(rgb(if typed == 0 { MUTED } else { INSET })), caret_ink: .Some(rgb(WHITE)), bg: .Some(rgb(INSET)), border_w: 1.0,
-                border: .Some(rgb(0x2e2e31)), hover_border: .Some(rgb(LINE_STRONG)), radius: 9.0, font: ui.Font.sized(13.0, F_TEXT), pad: ui.Insets.xy(11.0, 4.0),
+                border: .Some(rgb(LINE_STRONG)), hover_border: .Some(rgb(FAINT)), pressed_border: .Some(rgb(ACCENT)), radius: 9.0, font: ui.Font.sized(T_BODY, F_TEXT), pad: ui.Insets.xy(11.0, 4.0),
             })
             v.row("cred", ui.Box { gap: 12.0 }) { mut v =>
                 v.col("id", ui.Box { gap: 6.0 }) { mut v =>
-                    label(mut v, "l", "Client ID", 12.5, SOFT, F_MED)
+                    label(mut v, "l", tr(s, "Client ID", "Client ID"), T_META, SOFT, F_MED)
                     v.field("cid", tr(s, "Paste the client ID", "Coller le Client ID"), s.bnet_id_input, ui.FieldSpec { style: id_style, h: .Fixed(34.0) }, bnet_id_msg)
                 }
                 v.col("sec", ui.Box { gap: 6.0 }) { mut v =>
-                    label(mut v, "l", if typed > 0 { tr(s, "Client secret · $typed characters, hidden", "Client Secret · $typed caractères, masqués") } else { tr(s, "Client secret, cleared once saved", "Client Secret, effacé après enregistrement") }, 12.5, SOFT, F_MED)
+                    label(mut v, "l", if typed > 0 { tr(s, "Client secret, $typed characters hidden", "Client Secret, $typed caractères masqués") } else { tr(s, "Client secret, cleared once saved", "Client Secret, effacé une fois enregistré") }, T_META, SOFT, F_MED)
                     v.field("csec", tr(s, "Paste the client secret", "Coller le Client Secret"), s.bnet_secret_input, ui.FieldSpec { style: hidden, h: .Fixed(34.0) }, bnet_secret_msg)
                 }
             }
             v.col("redirect", ui.Box { gap: 6.0 }) { mut v =>
-                label(mut v, "l", tr(s, "Redirect address", "Adresse de redirection"), 12.5, SOFT, F_MED)
+                label(mut v, "l", tr(s, "Redirect address", "Adresse de redirection"), T_META, SOFT, F_MED)
                 v.row("r", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
                     let input = field_style(mut v, s.bnet_redirect_input)
                     v.field("redir", "http://127.0.0.1:49173/oauth/callback", s.bnet_redirect_input, ui.FieldSpec { style: input, h: .Fixed(34.0) }, bnet_redirect_msg)
-                    button(mut v, "save", .Some(.Tick), tr(s, "Save and check", "Enregistrer et vérifier"), .Plain, .BnetSaveConfig)
+                    button(mut v, "save", .Some(.Tick), tr(s, "Save and check", "Enregistrer et vérifier"), if current && !st.bnetClientConfigured { .Primary } else { .Plain }, .BnetSaveConfig)
                 }
             }
-            v.row("login", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
-                button(mut v, "auto", .Some(.Plug), tr(s, "Sign in with Battle.net", "Se connecter avec Battle.net"), .Primary, .TriggerSync(.BnetLoginAuto))
-                button(mut v, "man", .Some(.Link), tr(s, "Sign in by pasting the address", "Se connecter en collant l’adresse"), .Ghost, .BnetStartManual)
+        }
+        v.col("login", ui.Box { gap: 8.0 }) { mut v =>
+            v.row("auto-row", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+                button(mut v, "auto", .Some(.Plug), tr(s, "Sign in with Battle.net", "Se connecter avec Battle.net"), if current && st.bnetClientConfigured && !pasting { .Primary } else { .Plain }, .TriggerSync(.BnetLoginAuto))
                 v.space()
                 if st.bnetUserValid || st.bnetClientConfigured { button(mut v, "out", .Some(.SignOut), tr(s, "Sign out", "Se déconnecter"), .Ghost, .BnetLogout) }
             }
-            if !s.bnet_auth_url.is_empty() || st.bnetPendingLogin {
-                let box = inset(mut v)
-                v.col("manual", ui.Box { style: box, pad: ui.Insets.all(14.0), gap: 10.0 }) { mut v =>
-                    label(mut v, "l", tr(s, "Approve in your browser, then paste the 127.0.0.1 address it lands on.", "Autorisez dans votre navigateur, puis collez l’adresse 127.0.0.1 obtenue."), 13.0, SOFT, F_TEXT)
-                    v.row("r", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
-                        let input = field_style(mut v, s.bnet_callback_input)
-                        v.field("cb", "http://127.0.0.1:49173/oauth/callback?code=…", s.bnet_callback_input, ui.FieldSpec { style: input, h: .Fixed(34.0) }, bnet_cb_msg)
-                        button(mut v, "ok", .None, tr(s, "Finish sign-in", "Valider la connexion"), .Primary, .BnetCompleteManual)
-                    }
+            v.row("man-row", ui.Box { align: .Center, gap: 4.0 }) { mut v =>
+                label(mut v, "l", tr(s, "The browser does not come back here?", "Le navigateur ne revient pas ici ?"), T_BODY, MUTED, F_TEXT)
+                button(mut v, "man", .None, tr(s, "Sign in by pasting the address", "Se connecter en collant l’adresse"), .Ghost, .BnetStartManual)
+            }
+        }
+        if pasting {
+            v.col("manual", ui.Box { gap: 8.0 }) { mut v =>
+                label(mut v, "l", tr(s, "Approve in your browser, then paste the 127.0.0.1 address it lands on.", "Autorisez dans votre navigateur, puis collez l’adresse 127.0.0.1 obtenue."), T_BODY, SOFT, F_TEXT)
+                v.row("r", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+                    let input = field_style(mut v, s.bnet_callback_input)
+                    v.field("cb", "http://127.0.0.1:49173/oauth/callback?code=…", s.bnet_callback_input, ui.FieldSpec { style: input, h: .Fixed(34.0) }, bnet_cb_msg)
+                    button(mut v, "ok", .None, tr(s, "Finish sign-in", "Valider la connexion"), if current { .Primary } else { .Plain }, .BnetCompleteManual)
                 }
             }
         }
     }
 }
 
-priv fn setting_row(mut v: ui.View<Msg>, key: str, title: str, text: str, control: |mut ui.View<Msg>| -> ()) {
-    v.row(key, ui.Box { align: .Center, gap: 16.0, h: .Fixed(58.0) }) { mut v =>
-        v.col("t", ui.Box { gap: 2.0 }) { mut v =>
-            cell(mut v, "n", title, .Fill, 13.5, WHITE, F_MED)
-            if !text.is_empty() { cell(mut v, "d", text, .Fill, 12.0, MUTED, F_TEXT) }
+// Three steps in order; exactly one of them, or the sync of everything, carries the main action.
+fn draw_sync_page(s: State, mut v: ui.View<Msg>, w: f32) {
+    let st = s.cache.status
+    let at: i64 = if st.bnetUserValid { 3 } else if st.collectorPresent { 2 } else { 1 }
+    page_head(mut v, page_title(s), tr(s, "Everything stays on this computer", "Tout reste sur cet ordinateur")) { mut v =>
+        button(mut v, "back", .Some(.ArrowLeft), tr(s, "Back", "Retour"), .Ghost, .Cancel)
+        button(mut v, "sync-all", .Some(.Refresh), tr(s, "Sync everything", "Tout synchroniser"), if at == 3 { .Primary } else { .Plain }, .TriggerSync(.All))
+    }
+    v.scroll("sync-scroll", ui.Box { h: .Fill, gap: GAP, pad: ui.Insets { bottom: 20.0 } }) { mut v =>
+        if w >= 1040.0 {
+            v.row("steps", ui.Box { gap: GAP }) { mut v =>
+                v.col("a", ui.Box { gap: GAP }) { mut v =>
+                    import_step(s, mut v, at == 1)
+                    bnet_step(s, mut v, at == 2)
+                }
+                v.col("b", ui.Box {}) { mut v => sources_step(s, mut v, at == 3) }
+            }
+        } else {
+            import_step(s, mut v, at == 1)
+            bnet_step(s, mut v, at == 2)
+            sources_step(s, mut v, at == 3)
         }
+    }
+}
+
+const FORM_W: f32 = 760.0
+
+// A name on the page, then its settings on one surface.
+priv fn setting_group(mut v: ui.View<Msg>, key: str, title: str, text: str, body: |mut ui.View<Msg>| -> ()) {
+    v.col(key, ui.Box { gap: 8.0, max_w: FORM_W }) { mut v =>
+        v.col("h", ui.Box { gap: 4.0 }) { mut v =>
+            label(mut v, "t", title, T_TITLE, WHITE, F_SEMI)
+            v.describe_heading()
+            if !text.is_empty() { label(mut v, "d", text, T_BODY, MUTED, F_TEXT) }
+        }
+        let st = card(mut v)
+        v.col("rows", ui.Box { style: st, pad: ui.Insets.xy(16.0, 4.0) }, body)
+    }
+}
+
+priv fn setting_name(mut v: ui.View<Msg>, title: str, text: str) {
+    v.col("t", ui.Box { gap: 2.0 }) { mut v =>
+        label(mut v, "n", title, T_STRONG, WHITE, F_MED)
+        if !text.is_empty() { label(mut v, "d", text, T_BODY, MUTED, F_TEXT) }
+    }
+}
+
+priv fn setting_row(mut v: ui.View<Msg>, key: str, title: str, text: str, control: |mut ui.View<Msg>| -> ()) {
+    v.row(key, ui.Box { align: .Center, gap: 24.0, min_h: 56.0, pad: ui.Insets.xy(0.0, 10.0) }) { mut v =>
+        setting_name(mut v, title, text)
         control(mut v)
+    }
+}
+
+priv fn setting_toggles(mut v: ui.View<Msg>, options: Vec<(str, bool, str, str)>) {
+    for i in 0..options.len() {
+        let (key, on, title, text) = options[i]
+        if i > 0 { rule_line(mut v, "l-$key") }
+        setting_row(mut v, "o-$key", title, text) { mut v =>
+            toggle_switch(mut v, "sw", on, .ToggleSettingBool(key.clone()))
+            v.describe_click_label(title)
+        }
+    }
+}
+
+priv fn locale_picker(mut v: ui.View<Msg>, current: str) {
+    segments(mut v, "s") { mut v =>
+        for loc in ["frFR", "enUS", "deDE", "esES", "itIT", "ptBR", "ruRU"] { segment(mut v, "c-$loc", locale_name(loc), current == loc, .SetSettingLocale(loc.clone())) }
     }
 }
 
@@ -206,67 +323,87 @@ fn character_label(s: State, key: str) -> str {
     key.clone()
 }
 
-fn draw_settings_page(s: State, mut v: ui.View<Msg>, _w: f32) {
+fn draw_settings_page(s: State, mut v: ui.View<Msg>, w: f32) {
     let cfg = s.settings
-    page_head(mut v, page_title(s), tr(s, "Saved on this computer", "Enregistrés sur cet ordinateur")) { mut v =>
-        button(mut v, "rst", .Some(.Refresh), tr(s, "Reset to defaults", "Réinitialiser"), .Plain, .ResetSettings)
-    }
-    v.scroll("set-scroll", ui.Box { h: .Fill, gap: GAP, pad: ui.Insets { bottom: 20.0 } }) { mut v =>
-        section_card(mut v, "lang", tr(s, "Language and region", "Langue et région"), "") { mut v =>
-            v.col("rows", ui.Box {}) { mut v =>
-                setting_row(mut v, "ui", tr(s, "Interface language", "Langue de l’interface"), "") { mut v =>
-                    segments(mut v, "s") { mut v =>
-                        segment(mut v, "l-fr", "Français", s.french, if s.french { .Idle } else { .Language })
-                        segment(mut v, "l-en", "English", !s.french, if s.french { .Language } else { .Idle })
-                    }
+    page_head(mut v, page_title(s), tr(s, "Saved on this computer", "Enregistrés sur cet ordinateur"), no_action)
+    v.scroll("set-scroll", ui.Box { h: .Fill, gap: 24.0, pad: ui.Insets { bottom: 24.0 } }) { mut v =>
+        setting_group(mut v, "lang", tr(s, "Language and region", "Langue et région"), "") { mut v =>
+            setting_row(mut v, "ui", tr(s, "Interface language", "Langue de l’interface"), "") { mut v =>
+                segments(mut v, "s") { mut v =>
+                    segment(mut v, "l-fr", "Français", s.french, if s.french { .Idle } else { .Language })
+                    segment(mut v, "l-en", "English", !s.french, if s.french { .Language } else { .Idle })
                 }
-                rule_line(mut v, "r1")
-                setting_row(mut v, "region", tr(s, "Default region", "Région par défaut"), "") { mut v =>
-                    segments(mut v, "s") { mut v => for reg in ["eu", "us", "kr", "tw"] { segment(mut v, "r-$reg", reg.upper(), cfg.defaultRegion == reg, .SetSettingRegion(reg.clone())) } }
-                }
-                rule_line(mut v, "r2")
-                setting_row(mut v, "locale", tr(s, "Catalog language", "Langue du catalogue"), "") { mut v =>
-                    segments(mut v, "s") { mut v =>
-                        for loc in ["frFR", "enUS", "deDE", "esES", "itIT", "ptBR", "ruRU"] { segment(mut v, "c-$loc", loc, cfg.locale == loc, .SetSettingLocale(loc.clone())) }
-                    }
+            }
+            rule_line(mut v, "r1")
+            setting_row(mut v, "region", tr(s, "Default region", "Région par défaut"), "") { mut v =>
+                segments(mut v, "s") { mut v => for reg in ["eu", "us", "kr", "tw"] { segment(mut v, "r-$reg", reg.upper(), cfg.defaultRegion == reg, .SetSettingRegion(reg.clone())) } }
+            }
+            rule_line(mut v, "r2")
+            let title = tr(s, "Catalog language", "Langue du catalogue")
+            // Seven names need most of a line: in a small window they go under their label.
+            if w >= FORM_W { setting_row(mut v, "locale", title, "") { mut v => locale_picker(mut v, cfg.locale) } }
+            else {
+                v.col("locale", ui.Box { gap: 8.0, pad: ui.Insets.xy(0.0, 12.0) }) { mut v =>
+                    setting_name(mut v, title, "")
+                    locale_picker(mut v, cfg.locale)
                 }
             }
         }
-        section_card(mut v, "prefs", tr(s, "Display and sync", "Affichage et synchro"), "") { mut v =>
-            let options = [
+        setting_group(mut v, "display", tr(s, "Display", "Affichage"), "") { mut v =>
+            setting_toggles(mut v, [
                 ("useClassColors", cfg.useClassColors, tr(s, "WoW class colours", "Couleurs de classe WoW"), tr(s, "Tint avatars with the class colour.", "Teinte les avatars avec la couleur de la classe.")),
+                ("gameIcons", cfg.gameIcons, tr(s, "Game icons", "Icônes du jeu"), tr(s, "Fetched from wowthing.org the first time they are shown, then kept on this computer.", "Téléchargées depuis wowthing.org à leur premier affichage, puis gardées sur cet ordinateur.")),
+            ])
+        }
+        setting_group(mut v, "collect", "Collections", "") { mut v =>
+            setting_toggles(mut v, [
                 ("completionistMode", cfg.completionistMode, tr(s, "Completionist mode", "Mode complétionniste"), tr(s, "Count every item source, not just unique appearances.", "Compte chaque source d’objet, pas seulement les apparences uniques.")),
                 ("hideUnavailableCollections", cfg.hideUnavailableCollections, tr(s, "Hide unavailable items", "Masquer les objets indisponibles"), tr(s, "Leave retired and promotional items out of the totals.", "Exclut des totaux les objets retirés ou promotionnels.")),
+            ])
+        }
+        setting_group(mut v, "prefs", tr(s, "Sync", "Synchronisation"), "") { mut v =>
+            setting_toggles(mut v, [
                 ("syncCommodities", cfg.syncCommodities, tr(s, "Regional commodities", "Marchandises régionales"), tr(s, "Fetch region-wide prices with the auction house.", "Récupère aussi les prix régionaux avec l’hôtel des ventes.")),
-                ("gameIcons", cfg.gameIcons, tr(s, "Game icons", "Icônes du jeu"), tr(s, "Fetched from wowthing.org the first time they are shown, then kept on this computer.", "Téléchargées depuis wowthing.org à leur premier affichage, puis gardées sur cet ordinateur.")),
                 ("syncMedia", cfg.syncMedia, tr(s, "Character portraits", "Portraits des personnages"), tr(s, "Download portraits when syncing everything.", "Télécharge les portraits lors de la synchro complète.")),
-            ]
-            v.col("rows", ui.Box {}) { mut v =>
-                for (key, on, title, text) in options {
-                    setting_row(mut v, "o-$key", title, text) { mut v => toggle_switch(mut v, "sw", on, .ToggleSettingBool(key.clone())) }
-                    rule_line(mut v, "l-$key")
+            ])
+            rule_line(mut v, "lvl-line")
+            setting_row(mut v, "minlvl", tr(s, "Minimum level to sync", "Niveau minimum à synchroniser"), tr(s, "Lower characters keep only their basic profile.", "En dessous, seule la fiche de base est gardée.")) { mut v =>
+                segments(mut v, "s") { mut v => for lvl in [10i64, 50i64, 60i64, 70i64, 80i64] { segment(mut v, "ml-$lvl", "$lvl+", cfg.minCharSyncLevel == lvl, .SetSettingMinLevel(lvl)) } }
+            }
+        }
+        setting_group(mut v, "chars", tr(s, "Pinned and hidden characters", "Personnages épinglés et masqués"), "") { mut v =>
+            if cfg.hiddenCharacters.is_empty() && cfg.pinnedCharacters.is_empty() {
+                setting_row(mut v, "none", tr(s, "None yet", "Aucun pour l’instant"), tr(s, "Pin or hide a character from its sheet on the Characters page.", "Épinglez ou masquez un personnage depuis sa fiche, page Personnages."), no_action)
+            }
+            let first = true
+            for p in cfg.pinnedCharacters {
+                if !first { rule_line(mut v, "pl-$p") }
+                first = false
+                setting_row(mut v, "p-$p", character_label(s, p), tr(s, "Pinned", "Épinglé")) { mut v =>
+                    button(mut v, "unpin-$p", .Some(.Pin), tr(s, "Unpin", "Désépingler"), .Ghost, .TogglePinChar(p.clone()))
                 }
-                setting_row(mut v, "minlvl", tr(s, "Minimum level to sync", "Niveau minimum à synchroniser"), tr(s, "Lower characters keep only their basic profile.", "En dessous, seule la fiche de base est gardée.")) { mut v =>
-                    segments(mut v, "s") { mut v => for lvl in [10i64, 50i64, 60i64, 70i64, 80i64] { segment(mut v, "ml-$lvl", "$lvl+", cfg.minCharSyncLevel == lvl, .SetSettingMinLevel(lvl)) } }
+            }
+            for h in cfg.hiddenCharacters {
+                if !first { rule_line(mut v, "hl-$h") }
+                first = false
+                setting_row(mut v, "h-$h", character_label(s, h), tr(s, "Hidden", "Masqué")) { mut v =>
+                    button(mut v, "unhide-$h", .Some(.People), tr(s, "Show again", "Afficher de nouveau"), .Ghost, .ToggleHideChar(h.clone()))
                 }
             }
         }
-        section_card(mut v, "chars", tr(s, "Pinned and hidden characters", "Personnages épinglés et masqués"), if cfg.hiddenCharacters.is_empty() && cfg.pinnedCharacters.is_empty() {
-            tr(s, "Pin or hide a character from its sheet on the Characters page.", "Épinglez ou masquez un personnage depuis sa fiche, page Personnages.")
-        } else { tr(s, "Select a name to remove it from the list.", "Sélectionnez un nom pour le retirer de la liste.") }) { mut v =>
-            if !cfg.pinnedCharacters.is_empty() {
-                v.row("pins", ui.Box { align: .Center, gap: 6.0 }) { mut v =>
-                    icon(mut v, "g", .Pin, MUTED, 15.0)
-                    for p in cfg.pinnedCharacters { chip(mut v, "unpin-$p", character_label(s, p), "×", false, .TogglePinChar(p.clone())) }
+        setting_group(mut v, "reset", tr(s, "Reset", "Réinitialisation"), "") { mut v =>
+            setting_row(mut v, "all", tr(s, "Default settings", "Paramètres par défaut"),
+                tr(s, "Clears your region, catalog language, options, followed tasks, and pinned or hidden characters. Imported data is kept.",
+                    "Efface vos choix de région, de langue du catalogue, d’options et de tâches suivies, ainsi que les personnages épinglés ou masqués. Les données importées restent.")) { mut v =>
+                // Destructive: red ink, last on the page, never the accent.
+                let st = v.style(ui.Style { radius: 9.0, animate: true, bg: .Some(rgb(INSET)), hover_bg: .Some(rgb(RAISED)), pressed_bg: .Some(rgb(PRESSED)) })
+                if s.reset_armed { button(mut v, "keep", .None, tr(s, "Cancel", "Annuler"), .Ghost, .ArmReset(false)) }
+                v.row("rst", ui.Box { style: st, w: .Hug, h: .Fixed(34.0), align: .Center, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
+                    label(mut v, "t", if s.reset_armed { tr(s, "Confirm reset", "Confirmer") } else { tr(s, "Reset settings", "Tout réinitialiser") }, T_BODY, RED, F_MED)
                 }
-            }
-            if !cfg.hiddenCharacters.is_empty() {
-                v.row("hids", ui.Box { align: .Center, gap: 6.0 }) { mut v =>
-                    icon(mut v, "g", .Hide, MUTED, 15.0)
-                    for h in cfg.hiddenCharacters { chip(mut v, "unhide-$h", character_label(s, h), "×", false, .ToggleHideChar(h.clone())) }
-                }
+                v.on_click(if s.reset_armed { .ResetSettings } else { .ArmReset(true) })
             }
         }
-        cell(mut v, "path", "${s.cache.status.dataDir}/settings.json", .Fill, 12.0, FAINT, F_TEXT)
+        label(mut v, "path", tr(s, "Settings file: ${s.cache.status.dataDir}/settings.json", "Fichier des paramètres : ${s.cache.status.dataDir}/settings.json"), T_META, MUTED, F_TEXT)
     }
 }

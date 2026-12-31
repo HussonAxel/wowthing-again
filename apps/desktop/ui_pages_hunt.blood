@@ -27,10 +27,9 @@ fn draw_hunt_page(s: State, mut v: ui.View<Msg>, w: f32) {
         }
     }
     tab_bar(mut v, "tabs") { mut v =>
-        for (key, tab, glyph) in [
-            ("now", HuntTab.Now, Glyph.Target), ("sets", HuntTab.Sets, Glyph.Shirt), ("tokens", HuntTab.Tokens, Glyph.Tag),
-            ("coins", HuntTab.Coins, Glyph.Gold), ("standing", HuntTab.Standing, Glyph.Heart),
-        ] { tab_button(s, mut v, key, glyph, tab, hunt.tab == tab, w >= 760.0) }
+        for (key, tab) in [
+            ("now", HuntTab.Now), ("sets", HuntTab.Sets), ("tokens", HuntTab.Tokens), ("coins", HuntTab.Coins), ("standing", HuntTab.Standing),
+        ] { tab_button(s, mut v, key, tab, hunt.tab == tab) }
     }
     if !hunt.error.is_empty() {
         need_data(s, mut v, .Target, tr(s, "Nothing to compare yet", "Rien à comparer pour l’instant"), hunt.error)
@@ -50,44 +49,42 @@ fn draw_hunt_page(s: State, mut v: ui.View<Msg>, w: f32) {
     }
 }
 
-priv fn tab_button(s: State, mut v: ui.View<Msg>, key: str, glyph: Glyph, which: HuntTab, active: bool, roomy: bool) {
-    tab(mut v, key, if roomy { .Some(glyph) } else { .None }, hunt_tab_name(s, which), active, .SetHuntTab(which))
+priv fn tab_button(s: State, mut v: ui.View<Msg>, key: str, which: HuntTab, active: bool) {
+    tab(mut v, key, hunt_tab_name(s, which), active, .SetHuntTab(which))
 }
 
 // --- Overview ---
 
 priv fn now_view(s: State, mut v: ui.View<Msg>, w: f32) {
     let r = s.cache.hunt.report
-    let side: f32 = if w >= 1000.0 { 344.0 } else { 0.0 }
-    let main = if side > 0.0 { w - side - GAP } else { w }
-    let close: i64 = 0
-    for f in r.factions { if f.need > 0 { close += 1 } }
+    let side: f32 = if w >= 1000.0 { 280.0 } else { 0.0 }
+    let main = if side > 0.0 { w - side - 24.0 } else { w }
     v.scroll("now", ui.Box { h: .Fill }) { mut v =>
-        v.col("stack", ui.Box { gap: GAP, pad: ui.Insets { bottom: 4.0 } }) { mut v =>
-            v.row("kpis", ui.Box { gap: GAP }) { mut v =>
-                let unsure: i64 = 0
-                for x in r.unsure { unsure += x }
-                kpi(mut v, KpiSpec { key: "pay", title: tr(s, "Affordable now", "Payables maintenant"), value: grouped(s, payable(r)), unit: if w >= 1000.0 && unsure > 0 { tr(s, "+ ${grouped(s, unsure)} to confirm", "+ ${grouped(s, unsure)} à confirmer") } else { "" } }, .SetHuntTab(.Coins), no_action)
-                kpi(mut v, KpiSpec { key: "sets", title: tr(s, "Sets nearly done", "Ensembles presque finis"), value: "${r.nearSets}", unit: tr(s, "of ${r.sets.len()}", "sur ${r.sets.len()}") }, .SetHuntTab(.Sets), no_action)
-                kpi(mut v, KpiSpec { key: "tok", title: tr(s, "Tokens to use", "Jetons à utiliser"), value: "${r.usefulTokens}" }, .SetHuntTab(.Tokens), no_action)
-                kpi(mut v, KpiSpec { key: "rep", title: tr(s, "Reputations close", "Réputations proches"), value: "$close" }, .SetHuntTab(.Standing), no_action)
-            }
-            v.row("main", ui.Box { gap: GAP }) { mut v =>
-                let st = card(mut v)
-                v.col("best", ui.Box { style: st, w: .Fixed(main), pad: ui.Insets { top: 14.0, bottom: 8.0 } }) { mut v =>
-                    v.col("h", ui.Box { pad: ui.Insets { left: 18.0, right: 18.0, bottom: 8.0 } }) { mut v =>
-                        card_title(mut v, tr(s, "Best opportunities", "Meilleures opportunités"), tr(s, "rarest and closest first", "les plus rares et les plus proches"), no_action)
+        v.col("stack", ui.Box { gap: GAP, pad: ui.Insets { bottom: 24.0 } }) { mut v =>
+            figures(s, mut v, w)
+            v.row("main", ui.Box { gap: 24.0 }) { mut v =>
+                v.col("best", ui.Box { w: .Fixed(main), gap: GAP }) { mut v =>
+                    if r.picks.is_empty() {
+                        let none = card(mut v)
+                        v.col("none", ui.Box { style: none }) { mut v => empty_rows(mut v, tr(s, "Nothing within reach right now. Sync again after your next session.", "Rien à portée pour l’instant. Resynchronisez après votre prochaine session.")) }
+                        return
                     }
-                    rule_line(mut v, "l")
-                    v.col("rows", ui.Box { pad: ui.Insets.xy(8.0, 8.0) }) { mut v =>
-                        for i in 0..std.num.min<u64>(16, r.picks.len()) { pick_row(s, mut v, i, r.picks[i], main >= 600.0) }
-                        if r.picks.is_empty() { empty_rows(mut v, tr(s, "Nothing within reach right now.", "Rien à portée pour l’instant.")) }
+                    lead_card(s, mut v, r.picks[0], main)
+                    if r.picks.len() == 1 { return }
+                    let st = card(mut v)
+                    v.col("next", ui.Box { style: st, pad: ui.Insets { top: 12.0, bottom: 8.0 } }) { mut v =>
+                        v.col("h", ui.Box { pad: ui.Insets { left: 18.0, right: 18.0, bottom: 4.0 } }) { mut v =>
+                            card_title(mut v, tr(s, "Next best", "À faire ensuite"), tr(s, "rarest and closest first", "les plus rares et les plus proches"), no_action)
+                        }
+                        v.col("rows", ui.Box { pad: ui.Insets.xy(8.0, 0.0) }) { mut v =>
+                            for i in 1..std.num.min<u64>(16, r.picks.len()) { pick_row(s, mut v, i, r.picks[i], main >= 600.0) }
+                        }
                     }
                 }
                 if side > 0.0 {
-                    v.col("side", ui.Box { w: .Fixed(side), gap: GAP }) { mut v =>
-                        kinds_card(s, mut v, side)
-                        purses_card(s, mut v, side)
+                    v.col("side", ui.Box { w: .Fixed(side), gap: 24.0, pad: ui.Insets { top: 4.0 } }) { mut v =>
+                        purses_list(s, mut v)
+                        kinds_list(s, mut v)
                     }
                 }
             }
@@ -95,51 +92,118 @@ priv fn now_view(s: State, mut v: ui.View<Msg>, w: f32) {
     }
 }
 
-priv fn kinds_card(s: State, mut v: ui.View<Msg>, w: f32) {
+struct Figure { key: str, value: str, text: str, msg: Msg }
+
+// Four numbers on one line of the page, each leading to its tab.
+priv fn figures(s: State, mut v: ui.View<Msg>, w: f32) {
     let r = s.cache.hunt.report
+    let close: i64 = 0
+    for f in r.factions { if f.need > 0 { close += 1 } }
+    let unsure: i64 = 0
+    for x in r.unsure { unsure += x }
+    let items: Vec<Figure> = [
+        Figure { key: "pay", value: grouped(s, payable(r)), text: if w >= 1000.0 && unsure > 0 { tr(s, "affordable, ${grouped(s, unsure)} to confirm", "payables, ${grouped(s, unsure)} à confirmer") } else { tr(s, "affordable now", "payables maintenant") }, msg: .SetHuntTab(.Coins) },
+        Figure { key: "sets", value: "${r.nearSets}", text: tr(s, "sets nearly done", "ensembles presque finis"), msg: .SetHuntTab(.Sets) },
+        Figure { key: "tok", value: "${r.usefulTokens}", text: tr(s, "tokens to use", "jetons à utiliser"), msg: .SetHuntTab(.Tokens) },
+        Figure { key: "rep", value: "$close", text: tr(s, "reputations close", "réputations proches"), msg: .SetHuntTab(.Standing) },
+    ]
+    let per: u64 = if w >= 780.0 { 4 } else { 2 }
+    v.col("figures", ui.Box { gap: 4.0 }) { mut v =>
+        for line in 0..(4 / per) {
+            v.row_ix(line, ui.Box { gap: 8.0 }) { mut v =>
+                for i in line * per..(line + 1) * per {
+                    let f = items[i]
+                    let st = v.style(ui.Style { radius: 8.0, animate: true, hover_bg: .Some(rgb(INSET)), pressed_bg: .Some(rgb(RAISED)) })
+                    v.row(f.key, ui.Box { style: st, w: if per == 4 { .Hug } else { .Fill }, h: .Fixed(40.0), align: .Center, gap: 8.0, pad: ui.Insets.xy(10.0, 0.0) }) { mut v =>
+                        label(mut v, "v", f.value, 20.0, WHITE, F_DISP)
+                        label(mut v, "t", f.text, T_BODY, SOFT, F_TEXT)
+                        icon(mut v, "go", .ChevronRight, MUTED, 12.0)
+                    }
+                    v.on_click(f.msg.clone())
+                }
+            }
+        }
+    }
+}
+
+priv fn lead_action(s: State, part: str) -> str {
+    match part {
+        "set" => tr(s, "View the set", "Voir l’ensemble")
+        "token" => tr(s, "View raid tokens", "Voir les jetons")
+        "offer" => tr(s, "View the offer", "Voir l’offre")
+        _ => tr(s, "View reputations", "Voir les réputations")
+    }
+}
+
+// The answer to "what now, and with whom": the first finding, with the page's one main action.
+priv fn lead_card(s: State, mut v: ui.View<Msg>, pick: HuntPick, w: f32) {
+    let r = s.cache.hunt.report
+    let p = pick_view(s, r, pick)
     let st = card(mut v)
-    v.col("kinds", ui.Box { style: st, w: .Fixed(w), gap: 4.0, pad: ui.Insets { left: 18.0, right: 18.0, top: 14.0, bottom: 14.0 } }) { mut v =>
-        card_title(mut v, tr(s, "Affordable by kind", "Payables par type"), "", no_action)
+    v.row("lead", ui.Box { style: st, align: .Center, gap: 16.0, pad: ui.Insets.all(20.0) }) { mut v =>
+        if w >= 480.0 { game_tile(mut v, s.icons, "g", pick_icon(r, pick), p.glyph, 64.0) }
+        v.col("t", ui.Box { gap: 4.0 }) { mut v =>
+            cell(mut v, "eye", tr(s, "Best opportunity", "Meilleure opportunité"), .Fill, T_META, ACCENT, F_MED)
+            cell(mut v, "n", p.title, .Fill, 20.0, WHITE, F_HEAD)
+            v.describe_heading()
+            cell(mut v, "s", p.sub, .Fill, T_BODY, SOFT, F_TEXT)
+            v.row("who", ui.Box { align: .Center, gap: 16.0, pad: ui.Insets { top: 6.0 } }) { mut v =>
+                if !p.who.is_empty() {
+                    v.row("p", ui.Box { w: .Hug, align: .Center, gap: 8.0 }) { mut v =>
+                        avatar(s, mut v, "a", row_owner(s, p.who), 24.0)
+                        label(mut v, "n", if pick.part == "token" { tr(s, "For ${p.who}", "Pour ${p.who}") } else { tr(s, "With ${p.who}", "Avec ${p.who}") }, T_STRONG, WHITE, F_MED)
+                    }
+                }
+                mark_view(mut v, "m", p.tag, p.tagGlyph, p.tagInk, .Hug)
+            }
+        }
+        button(mut v, "go", .None, lead_action(s, pick.part), .Primary, p.msg.clone())
+    }
+}
+
+priv fn kinds_list(s: State, mut v: ui.View<Msg>) {
+    let r = s.cache.hunt.report
+    v.col("kinds", ui.Box { gap: 2.0 }) { mut v =>
+        v.col("h", ui.Box { pad: ui.Insets { left: 8.0, bottom: 4.0 } }) { mut v => card_title(mut v, tr(s, "Affordable by kind", "Payables par type"), "", no_action) }
         let kinds = offer_kinds()
         for i in 0..std.num.min<u64>(kinds.len(), r.ready.len()) {
             if r.ready[i] + r.unsure[i] == 0 { continue }
-            let hover = v.style(ui.Style { radius: 8.0, hover_bg: .Some(rgb(INSET)) })
-            v.row_ix(i, ui.Box { style: hover, align: .Center, gap: 10.0, h: .Fixed(30.0), pad: ui.Insets.xy(6.0, 0.0) }) { mut v =>
-                icon(mut v, "g", hunt_kind_glyph(kinds[i]), hunt_kind_ink(kinds[i]), 15.0)
-                cell(mut v, "n", hunt_kind_name(s, kinds[i]), .Fill, 13.0, 0xd6d6da, F_TEXT)
-                if r.unsure[i] > 0 { label(mut v, "u", tr(s, "${grouped(s, r.unsure[i])} to confirm", "${grouped(s, r.unsure[i])} à confirmer"), 12.0, MUTED, F_TEXT) }
-                if r.ready[i] > 0 { cell_right(mut v, "c", grouped(s, r.ready[i]), .Fixed(48.0), 13.0, WHITE, F_MED) }
+            let hover = v.style(ui.Style { radius: 8.0, hover_bg: .Some(rgb(INSET)), pressed_bg: .Some(rgb(RAISED)) })
+            v.row_ix(i, ui.Box { style: hover, align: .Center, gap: 10.0, h: .Fixed(32.0), pad: ui.Insets.xy(8.0, 0.0) }) { mut v =>
+                icon(mut v, "g", hunt_kind_glyph(kinds[i]), MUTED, 16.0)
+                cell(mut v, "n", hunt_kind_plural(s, kinds[i]), .Fill, T_BODY, BODY, F_TEXT)
+                if r.unsure[i] > 0 { label(mut v, "u", tr(s, "${grouped(s, r.unsure[i])} to confirm", "${grouped(s, r.unsure[i])} à confirmer"), T_META, MUTED, F_TEXT) }
+                if r.ready[i] > 0 { cell_right(mut v, "c", grouped(s, r.ready[i]), .Fixed(48.0), T_BODY, WHITE, F_MED) }
             }
             v.on_click(.SetHuntKind(kinds[i].clone()))
         }
     }
 }
 
-priv fn purses_card(s: State, mut v: ui.View<Msg>, w: f32) {
+priv fn purses_list(s: State, mut v: ui.View<Msg>) {
     let r = s.cache.hunt.report
-    let st = card(mut v)
-    v.col("purses", ui.Box { style: st, w: .Fixed(w), pad: ui.Insets { top: 14.0, bottom: 8.0 } }) { mut v =>
-        v.col("h", ui.Box { pad: ui.Insets { left: 18.0, right: 10.0, bottom: 6.0 } }) { mut v =>
-            card_title(mut v, tr(s, "Currencies to spend", "Monnaies à dépenser"), "") { mut v => button(mut v, "all", .Some(.ArrowUpRight), "", .Ghost, .SetHuntTab(.Coins)) }
+    if r.purses.is_empty() { return }
+    v.col("purses", ui.Box { gap: 2.0 }) { mut v =>
+        v.col("h", ui.Box { pad: ui.Insets { left: 8.0, bottom: 4.0 } }) { mut v =>
+            card_title(mut v, tr(s, "Currencies to spend", "Monnaies à dépenser"), "") { mut v => icon_button(mut v, "all", .ArrowRight, tr(s, "See all currencies", "Voir toutes les monnaies"), .SetHuntTab(.Coins)) }
         }
-        rule_line(mut v, "l")
-        v.col("rows", ui.Box { pad: ui.Insets.xy(8.0, 6.0) }) { mut v =>
-            for i in 0..std.num.min<u64>(8, r.purses.len()) {
-                let p = r.purses[i]
-                let hover = v.style(ui.Style { radius: 9.0, hover_bg: .Some(rgb(INSET)) })
-                v.row_ix(i, ui.Box { style: hover, align: .Center, gap: 10.0, h: .Fixed(44.0), pad: ui.Insets.xy(10.0, 0.0) }) { mut v =>
-                    game_tile(mut v, s.icons, "g", price_icon(p.id), .Gold, 28.0)
-                    v.col("t", ui.Box { gap: 1.0 }) { mut v =>
-                        cell(mut v, "n", purse_name(s, p), .Fill, 13.0, WHITE, F_MED)
-                        cell(mut v, "b", tr(s, "covers ${grouped(s, p.buys)} of ${grouped(s, p.ready)}", "de quoi en payer ${grouped(s, p.buys)} sur ${grouped(s, p.ready)}"), .Fill, 11.5, MUTED, F_TEXT)
-                    }
-                    label(mut v, "q", compact(s, p.have), 13.0, SOFT, F_MED)
+        for i in 0..std.num.min<u64>(6, r.purses.len()) {
+            let p = r.purses[i]
+            let hover = v.style(ui.Style { radius: 8.0, hover_bg: .Some(rgb(INSET)), pressed_bg: .Some(rgb(RAISED)) })
+            v.row_ix(i, ui.Box { style: hover, align: .Center, gap: 10.0, h: .Fixed(46.0), pad: ui.Insets.xy(8.0, 0.0) }) { mut v =>
+                game_tile(mut v, s.icons, "g", price_icon(p.id), .Gold, 28.0)
+                v.col("t", ui.Box { gap: 1.0 }) { mut v =>
+                    cell(mut v, "n", purse_name(s, p), .Fill, T_BODY, BODY, F_MED)
+                    cell(mut v, "b", tr(s, "${compact(s, p.have)} · covers ${grouped(s, p.buys)} of ${grouped(s, p.ready)}", "${compact(s, p.have)} · de quoi en payer ${grouped(s, p.buys)} sur ${grouped(s, p.ready)}"), .Fill, T_META, MUTED, F_TEXT)
                 }
-                v.on_click(.SetHuntPurse(i.to_i64()))
             }
+            v.on_click(.SetHuntPurse(i.to_i64()))
         }
     }
 }
+
+// Wide enough for the longest currency names.
+const PANE_W: f32 = 280.0
 
 priv fn purse_name(s: State, p: HuntPurse) -> str { if p.kind == "gold" { tr(s, "Gold", "Or") } else { p.name.clone() } }
 
@@ -167,12 +231,12 @@ priv fn pane(s: State, mut v: ui.View<Msg>, title: str, rows: Vec<PaneRow>, acti
         let closed = !c.section.is_empty() && section_collapsed(s, scope, c.section)
         if new_sec { tall += if i == 0 { 36.0 } else { 40.0 } }
         if closed { continue }
-        tall += 39.0
-        if !c.sub.is_empty() { tall += 21.0 }
-        if c.part >= 0 { tall += 11.0 }
+        tall += 37.0
+        if !c.sub.is_empty() { tall += 22.0 }
+        if c.part >= 0 { tall += 8.0 }
     }
-    v.col("pane", ui.Box { style: shell, w: .Fixed(264.0), h: .Fill, max_h: tall }) { mut v =>
-        v.col("h", ui.Box { pad: ui.Insets { left: 16.0, right: 16.0, top: 10.0, bottom: 6.0 } }) { mut v => card_title(mut v, title, "", no_action) }
+    v.col("pane", ui.Box { style: shell, w: .Fixed(PANE_W), h: .Fill, max_h: tall }) { mut v =>
+        v.col("h", ui.Box { pad: ui.Insets { left: 18.0, right: 16.0, top: 10.0, bottom: 6.0 } }) { mut v => card_title(mut v, title, "", no_action) }
         v.scroll("list", ui.Box { h: .Fill, pad: ui.Insets { left: 8.0, right: 8.0, bottom: 8.0 }, gap: 2.0 }) { mut v =>
             for i in 0..rows.len() {
                 let c = rows[i]
@@ -186,17 +250,20 @@ priv fn pane(s: State, mut v: ui.View<Msg>, title: str, rows: Vec<PaneRow>, acti
                 }
                 if closed { continue }
                 let lit = c.id == active
-                let st = v.style(ui.Style { radius: 9.0, bg: .Some(if lit { rgb(RAISED) } else { ui.Color.clear() }), hover_bg: .Some(rgb(if lit { RAISED } else { INSET })) })
-                v.col_ix(i, ui.Box { style: st, pad: ui.Insets.xy(10.0, 8.0), gap: 5.0 }) { mut v =>
-                    v.row("t", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
-                        if c.tile { game_tile(mut v, s.icons, "i", c.icon, .Gold, 20.0) }
-                        cell(mut v, "n", c.name, .Fill, 13.0, if lit { WHITE } else { 0xd6d6da }, F_MED)
-                        if !c.count.is_empty() { label(mut v, "c", c.count, 11.5, MUTED, F_TEXT) }
+                let st = v.style(ui.Style { radius: 8.0, bg: .Some(if lit { rgb(RAISED) } else { ui.Color.clear() }), hover_bg: .Some(rgb(if lit { RAISED } else { INSET })), pressed_bg: .Some(rgb(RAISED)) })
+                v.row_ix(i, ui.Box { style: st, align: .Center, gap: 10.0, pad: ui.Insets.xy(10.0, 8.0) }) { mut v =>
+                    if c.tile { game_tile(mut v, s.icons, "i", c.icon, .Gold, 28.0) }
+                    v.col("c", ui.Box { gap: 4.0 }) { mut v =>
+                        v.row("t", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+                            cell(mut v, "n", c.name, .Fill, T_BODY, if lit { WHITE } else { BODY }, F_MED)
+                            if !c.count.is_empty() { label(mut v, "c", c.count, T_META, if lit { SOFT } else { MUTED }, F_TEXT) }
+                        }
+                        if c.part >= 0 { bar(mut v, "b", ratio(c.part, 1000), level_ink(c.part, 1000), PANE_W - 36.0, 4.0) }
+                        if !c.sub.is_empty() { cell(mut v, "x", c.sub, .Fill, T_META, if lit { SOFT } else { MUTED }, F_TEXT) }
                     }
-                    if c.part >= 0 { bar(mut v, "b", ratio(c.part, 1000), if c.part >= 1000 { GREEN } else { AMBER }, 226.0, 4.0) }
-                    if !c.sub.is_empty() { cell(mut v, "x", c.sub, .Fill, 11.5, MUTED, F_TEXT) }
                 }
                 v.on_click(on_select(c.id))
+                if lit { v.describe(ui.SELECTED, "") }
             }
         }
     }
@@ -236,17 +303,17 @@ priv fn sets_view(s: State, mut v: ui.View<Msg>, w: f32) {
     v.row("body", ui.Box { h: .Fill, gap: GAP }) { mut v =>
         let left = w >= 860.0 && !(open && w < 1180.0)
         if left { pane(s, mut v, tr(s, "Raids", "Raids"), raid_rows(s, tr(s, "Nearly done", "Presque finis"), "${r.nearSets}", r, false), hunt.raid, pick_raid) }
-        let room = w - (if left { 264.0 + GAP } else { 0.0 }) - (if open { 328.0 + GAP } else { 0.0 })
-        table(mut v, "sets", rows_height(rows.len(), 54.0)) { mut v =>
+        let room = w - (if left { PANE_W + GAP } else { 0.0 }) - (if open { HUNT_SHEET_W + GAP } else { 0.0 })
+        table(mut v, "sets", rows_height(rows.len(), 56.0)) { mut v =>
             table_head(mut v) { mut v =>
                 th(mut v, "n", tr(s, "Class", "Classe"), .Fill)
-                if room < SETS_SLIM { th(mut v, "aim", tr(s, "Aim for", "Objectif"), .Fixed(94.0)) }
-                else { for l in 1..5i64 { v.row("l$l", ui.Box { w: .Fixed(58.0), pad: ui.Insets { left: 8.0 } }) { mut v => label(mut v, "t", level_tag(s, l), 12.0, MUTED, F_MED) } } }
-                th(mut v, "g", tr(s, "Unlocks", "Débloque"), .Fixed(64.0))
-                if room >= 660.0 { th(mut v, "w", tr(s, "With", "Avec"), .Fixed(120.0)) }
+                if room >= SETS_WHO { th(mut v, "w", tr(s, "With", "Avec"), .Fixed(116.0)) }
+                th(mut v, "aim", tr(s, "Aim for", "Objectif"), .Fixed(aim_w(room)))
+                if room >= SETS_SLIM { th_right(mut v, "g", tr(s, "Appearances", "Apparences"), .Fixed(76.0)) }
+                if room >= SETS_RANKS { for l in 1..5i64 { th_right(mut v, "l$l", level_tag(s, l), .Fixed(if l == 1 { 40.0 } else { 26.0 })) } }
             }
             v.scroll("rows", ui.Box { h: .Fill }) { mut v =>
-                if rows.is_empty() { empty_rows(mut v, tr(s, "No class set left here.", "Aucun ensemble de classe à finir ici.")) }
+                if rows.is_empty() { empty_rows(mut v, tr(s, "No class set left here. Pick another raid.", "Aucun ensemble de classe à finir ici. Choisissez un autre raid.")) }
                 for i in 0..rows.len() {
                     set_row(s, mut v, i, rows[i], room)
                     if i + 1 < rows.len() { rule_line(mut v, "r$i") }
@@ -257,107 +324,118 @@ priv fn sets_view(s: State, mut v: ui.View<Msg>, w: f32) {
     }
 }
 
-// Under this width a table of sets only shows the difficulty to aim for.
-const SETS_SLIM: f32 = 540.0
+// The goal column always shows; the rest joins as the table widens, all four difficulties last.
+const SETS_SLIM: f32 = 480.0
+
+const SETS_WHO: f32 = 600.0
+
+const SETS_RANKS: f32 = 820.0
+
+const HUNT_SHEET_W: f32 = 328.0
+
+priv fn aim_w(room: f32) -> f32 { if room >= SETS_WHO { 176.0 } else { 140.0 } }
 
 priv fn set_row(s: State, mut v: ui.View<Msg>, i: u64, at: u64, room: f32) {
     let r = s.cache.hunt.report
     let set = r.sets[at]
-    let st = row_style(mut v, s.cache.hunt.open == at.to_i64())
-    v.row_ix(i, ui.Box { style: st, align: .Center, h: .Fixed(54.0), pad: ui.Insets.xy(16.0, 0.0), gap: 12.0 }) { mut v =>
-        v.row("n", ui.Box { align: .Center, gap: 11.0 }) { mut v =>
+    let rank = set.ranks[set.best.to_u64()]
+    let lit = s.cache.hunt.open == at.to_i64()
+    let st = row_style(mut v, lit)
+    v.row_ix(i, ui.Box { style: st, align: .Center, h: .Fixed(56.0), pad: ui.Insets.xy(16.0, 0.0), gap: 12.0 }) { mut v =>
+        v.row("n", ui.Box { align: .Center, gap: 12.0 }) { mut v =>
             game_tile_or(mut v, s.icons, "g", icon_of("class", set.classId), .Shirt, wow_class_color(set.classId), 32.0)
             v.col("t", ui.Box { gap: 1.0 }) { mut v =>
-                cell(mut v, "c", wow_class_name(set.classId, s.french), .Fill, 13.0, WHITE, F_MED)
-                cell(mut v, "r", if s.cache.hunt.raid == 0 { raid_name(r, set.raidId) } else { set.name }, .Fill, 11.5, MUTED, F_TEXT)
+                cell(mut v, "c", wow_class_name(set.classId, s.french), .Fill, T_BODY, WHITE, F_MED)
+                let about = if s.cache.hunt.raid == 0 { raid_name(r, set.raidId) } else { set.name.clone() }
+                cell(mut v, "r", if room < SETS_WHO && !set.who.is_empty() { "${set.who[0]} · $about" } else { about }, .Fill, T_META, MUTED, F_TEXT)
             }
         }
-        if room < SETS_SLIM {
-            let rank = set.ranks[set.best.to_u64()]
-            v.col("aim", ui.Box { w: .Fixed(94.0), gap: 5.0 }) { mut v =>
-                cell(mut v, "t", "${level_name(s, rank.level)} ${rank.owned}/${rank.total}", .Fill, 12.5, WHITE, F_MED)
-                bar(mut v, "b", ratio(rank.owned, rank.total), level_ink(rank.owned, rank.total), 90.0, 3.0)
+        if room >= SETS_WHO { person(s, mut v, "w", if set.who.is_empty() { "" } else { set.who[0].clone() }, 116.0) }
+        v.col("aim", ui.Box { w: .Fixed(aim_w(room)), gap: 6.0 }) { mut v =>
+            v.row("t", ui.Box { align: .Center }) { mut v =>
+                cell(mut v, "l", level_name(s, rank.level), .Fill, T_BODY, WHITE, F_MED)
+                label(mut v, "n", "${rank.owned}/${rank.total}", T_BODY, WHITE, F_MED)
             }
-        } else { for l in 1..5i64 { rank_cell(mut v, set, l) } }
-        v.row("g", ui.Box { w: .Fixed(64.0) }) { mut v => pill(mut v, "p", "+${set.ranks[set.best.to_u64()].gain}", if set.near { GREEN } else { MUTED }) }
-        if room >= 660.0 { person(s, mut v, "w", if set.who.is_empty() { "" } else { set.who[0].clone() }, 120.0) }
+            bar(mut v, "b", ratio(rank.owned, rank.total), level_ink(rank.owned, rank.total), aim_w(room), 4.0)
+        }
+        if room >= SETS_SLIM { cell_right(mut v, "g", "+${rank.gain}", .Fixed(76.0), T_BODY, BODY, F_MED) }
+        if room >= SETS_RANKS { for l in 1..5i64 { rank_cell(mut v, set, l) } }
     }
     v.on_click(.OpenHuntSet(at.to_i64()))
+    if lit { v.describe(ui.SELECTED, "") }
 }
 
-// "7/9" over a thin bar; the difficulty to aim for sits on a lighter tile.
+// Plain "7/9": the goal column already draws the difficulty to aim for.
 priv fn rank_cell(mut v: ui.View<Msg>, set: HuntSet, level: i64) {
     let at: i64 = -1
     for i in 0..set.ranks.len() { if set.ranks[i].level == level { at = i.to_i64() } }
-    let aim = at >= 0 && at == set.best
-    let st = v.style(ui.Style { radius: 8.0, bg: .Some(if aim { rgb(RAISED) } else { ui.Color.clear() }) })
-    v.col("rank-$level", ui.Box { style: st, w: .Fixed(58.0), h: .Fixed(38.0), justify: .Center, gap: 4.0, pad: ui.Insets.xy(8.0, 0.0) }) { mut v =>
-        if at < 0 { label(mut v, "none", "—", 12.5, FAINT, F_TEXT); return }
-        let rank = set.ranks[at.to_u64()]
-        let done = rank.owned >= rank.total
-        cell(mut v, "t", "${rank.owned}/${rank.total}", .Fill, 12.5, if aim { WHITE } else if done { GREEN } else { SOFT }, F_MED)
-        bar(mut v, "b", ratio(rank.owned, rank.total), level_ink(rank.owned, rank.total), 42.0, 3.0)
-    }
+    let w: ui.Sizing = .Fixed(if level == 1 { 40.0 } else { 26.0 })
+    if at < 0 { cell_right(mut v, "rank-$level", "—", w, T_META, FAINT, F_TEXT); return }
+    let rank = set.ranks[at.to_u64()]
+    cell_right(mut v, "rank-$level", "${rank.owned}/${rank.total}", w, T_META, if rank.owned >= rank.total { GREEN } else { MUTED }, F_TEXT)
 }
 
-// Side sheet: what is missing, where it drops and who can go.
+// Side sheet: what is missing, where it drops and who can go. Ends with its content.
 priv fn set_sheet(s: State, mut v: ui.View<Msg>, set: HuntSet) {
     let r = s.cache.hunt.report
     let rank = set.ranks[set.best.to_u64()]
     let left = rank.total - rank.owned
-    let ink = wow_class_color(set.classId)
+    let inner = HUNT_SHEET_W - 40.0
     let st = card(mut v)
-    v.col("sheet", ui.Box { style: st, w: .Fixed(328.0), h: .Fill }) { mut v =>
-        v.col("top", ui.Box { gap: 10.0, pad: ui.Insets { left: 18.0, right: 14.0, top: 14.0, bottom: 14.0 } }) { mut v =>
-            v.row("h", ui.Box { align: .Center }) { mut v =>
-                game_tile_or(mut v, s.icons, "g", icon_of("class", set.classId), .Shirt, ink, 40.0)
-                v.space()
-                button(mut v, "close", .Some(.Close), "", .Ghost, .OpenHuntSet(-1))
+    v.scroll("sheet", ui.Box { w: .Fixed(HUNT_SHEET_W), h: .Fill }) { mut v =>
+        v.col("card", ui.Box { style: st, gap: 24.0, pad: ui.Insets.all(20.0) }) { mut v =>
+            v.col("top", ui.Box { gap: 4.0 }) { mut v =>
+                v.row("h", ui.Box { align: .Start, pad: ui.Insets { bottom: 6.0 } }) { mut v =>
+                    game_tile_or(mut v, s.icons, "g", icon_of("class", set.classId), .Shirt, wow_class_color(set.classId), 40.0)
+                    v.space()
+                    icon_button(mut v, "close", .Close, tr(s, "Close", "Fermer"), .OpenHuntSet(-1))
+                }
+                label(mut v, "n", set.name, 18.0, WHITE, F_HEAD)
+                v.describe_heading()
+                label(mut v, "r", "${wow_class_name(set.classId, s.french)} · ${raid_name(r, set.raidId)}", T_BODY, SOFT, F_TEXT)
+                for raid in r.raids { if raid.id == set.raidId && raid.legacy { label(mut v, "solo", tr(s, "Can be cleared alone", "Faisable en solo"), T_BODY, SOFT, F_TEXT) } }
             }
-            label(mut v, "n", set.name, 16.0, WHITE, F_SEMI)
-            label(mut v, "r", "${wow_class_name(set.classId, s.french)} · ${raid_name(r, set.raidId)}", 13.0, SOFT, F_TEXT)
-            v.row("p", ui.Box { align: .Center, gap: 6.0 }) { mut v =>
-                pill(mut v, "lv", "${level_name(s, rank.level)} ${rank.owned}/${rank.total}", if set.near { GREEN } else { AMBER })
-                for raid in r.raids { if raid.id == set.raidId && raid.legacy { pill(mut v, "solo", "Solo", BLUE) } }
+            v.col("goal", ui.Box { gap: 8.0 }) { mut v =>
+                v.row("t", ui.Box { align: .Center }) { mut v =>
+                    cell(mut v, "l", level_name(s, rank.level), .Fill, T_TITLE, WHITE, F_SEMI)
+                    label(mut v, "n", "${rank.owned}/${rank.total}", T_TITLE, WHITE, F_SEMI)
+                }
+                bar(mut v, "b", ratio(rank.owned, rank.total), level_ink(rank.owned, rank.total), inner, 6.0)
+                label(mut v, "why", if rank.level > 1 {
+                    tr(s, "${plural(s, left, "piece", "pièce")} left to unlock ${gain_text(s, rank.gain)}, lower difficulties included.",
+                        "Encore ${plural(s, left, "piece", "pièce")} pour débloquer ${gain_text(s, rank.gain)}, difficultés inférieures comprises.")
+                } else {
+                    tr(s, "${plural(s, left, "piece", "pièce")} left in this difficulty.", "Encore ${plural(s, left, "piece", "pièce")} dans cette difficulté.")
+                }, T_BODY, SOFT, F_TEXT)
             }
-            label(mut v, "why", if rank.level > 1 {
-                tr(s, "${plural(s, left, "piece", "pièce")} left to unlock ${gain_text(s, rank.gain)}, lower difficulties included.",
-                    "Encore ${plural(s, left, "piece", "pièce")} pour débloquer ${gain_text(s, rank.gain)}, difficultés inférieures comprises.")
-            } else {
-                tr(s, "${plural(s, left, "piece", "pièce")} left in this difficulty.", "Encore ${plural(s, left, "piece", "pièce")} dans cette difficulté.")
-            }, 13.0, SOFT, F_TEXT)
-        }
-        rule_line(mut v, "l")
-        v.scroll("body", ui.Box { h: .Fill, gap: 14.0, pad: ui.Insets.xy(18.0, 14.0) }) { mut v =>
-            label(mut v, "ml", tr(s, "Missing in ${level_name(s, rank.level)}", "Manque en ${level_name(s, rank.level).lower()}"), 12.0, MUTED, F_MED)
             v.col("miss", ui.Box { gap: 10.0 }) { mut v =>
+                label(mut v, "ml", tr(s, "Missing in ${level_name(s, rank.level)}", "Manque en ${level_name(s, rank.level).lower()}"), T_META, MUTED, F_MED)
                 for k in 0..rank.missing.len() {
                     let p = rank.missing[k]
                     v.row_ix(k, ui.Box { align: .Center, gap: 10.0 }) { mut v =>
-                        game_tile(mut v, s.icons, "g", item_icon(p.itemId), if p.via == "catalyst" { .Sparkle } else if p.via == "token" { .Tag } else { .Skull }, 28.0)
-                        cell(mut v, "s", slot_label(s, p.slot), .Fixed(74.0), 13.0, WHITE, F_MED)
-                        cell(mut v, "b", source_text(s, p), .Fill, 12.5, SOFT, F_TEXT)
+                        game_tile(mut v, s.icons, "g", item_icon(p.itemId), if p.via == "catalyst" { .Sparkle } else if p.via == "token" { .Tag } else { .Skull }, 32.0)
+                        v.col("t", ui.Box { gap: 1.0 }) { mut v =>
+                            cell(mut v, "s", slot_label(s, p.slot), .Fill, T_BODY, WHITE, F_MED)
+                            cell(mut v, "b", source_text(s, p), .Fill, T_META, SOFT, F_TEXT)
+                        }
                     }
                 }
+                if set.charges > 0 { label(mut v, "ch", tr(s, "Catalyst charges: ${set.charges}", "Charges de Catalyseur : ${set.charges}"), T_BODY, BODY, F_TEXT) }
             }
-            if set.charges > 0 { label(mut v, "ch", tr(s, "Catalyst charges: ${set.charges}", "Charges de Catalyseur : ${set.charges}"), 12.5, ACCENT, F_MED) }
-            rule_line(mut v, "l2")
-            label(mut v, "rl", tr(s, "Every difficulty", "Toutes les difficultés"), 12.0, MUTED, F_MED)
-            v.col("ranks", ui.Box { gap: 9.0 }) { mut v =>
+            v.col("who", ui.Box { gap: 8.0 }) { mut v =>
+                label(mut v, "wl", tr(s, "Who can go", "Qui peut y aller"), T_META, MUTED, F_MED)
+                if set.who.is_empty() { label(mut v, "none", tr(s, "No known character of this class", "Aucun personnage connu de cette classe"), T_BODY, SOFT, F_TEXT) }
+                for k in 0..set.who.len() { person(s, mut v, "p$k", set.who[k], inner) }
+            }
+            v.col("ranks", ui.Box { gap: 8.0 }) { mut v =>
+                label(mut v, "rl", tr(s, "Every difficulty", "Toutes les difficultés"), T_META, MUTED, F_MED)
                 for k in 0..set.ranks.len() {
                     let x = set.ranks[set.ranks.len() - 1 - k]
-                    v.row_ix(k, ui.Box { align: .Center, gap: 10.0 }) { mut v =>
-                        cell(mut v, "n", level_name(s, x.level), .Fill, 12.5, 0xd6d6da, F_TEXT)
-                        bar(mut v, "b", ratio(x.owned, x.total), level_ink(x.owned, x.total), 96.0, 4.0)
-                        cell_right(mut v, "t", "${x.owned}/${x.total}", .Fixed(34.0), 12.5, SOFT, F_MED)
+                    v.row_ix(k, ui.Box { align: .Center }) { mut v =>
+                        cell(mut v, "n", level_name(s, x.level), .Fill, T_BODY, SOFT, F_TEXT)
+                        label(mut v, "t", "${x.owned}/${x.total}", T_BODY, if x.owned >= x.total { GREEN } else { BODY }, F_TEXT)
                     }
                 }
-            }
-            rule_line(mut v, "l3")
-            label(mut v, "wl", tr(s, "Who can go", "Qui peut y aller"), 12.0, MUTED, F_MED)
-            v.col("who", ui.Box { gap: 8.0 }) { mut v =>
-                if set.who.is_empty() { label(mut v, "none", tr(s, "No known character of this class", "Aucun personnage connu de cette classe"), 12.5, SOFT, F_TEXT) }
-                for k in 0..set.who.len() { person(s, mut v, "p$k", set.who[k], 240.0) }
             }
         }
     }
@@ -373,20 +451,22 @@ priv fn tokens_view(s: State, mut v: ui.View<Msg>, w: f32) {
             segment(mut v, "held", tr(s, "In your bags", "Dans vos sacs"), !hunt.drops, .SetHuntDrops(false))
             segment(mut v, "raid", tr(s, "To collect in raids", "À récupérer en raid"), hunt.drops, .SetHuntDrops(true))
         }
-        cell(mut v, "hint", if hunt.drops { tr(s, "Classes that still miss the piece, by difficulty", "Classes à qui la pièce manque, par difficulté") }
-            else { tr(s, "Who should use each token, best use first", "À qui donner chaque jeton, le plus rentable en premier") }, .Fill, 12.5, MUTED, F_TEXT)
+        cell(mut v, "hint", if hunt.drops {
+            if w >= 860.0 { tr(s, "Classes that still miss the piece, by difficulty: LFR Raid Finder, N Normal, H Heroic, M Mythic", "Classes à qui la pièce manque, par difficulté : RdR recherche de raid, N normal, H héroïque, M mythique") }
+            else { tr(s, "Classes that still miss the piece", "Classes à qui la pièce manque") }
+        } else { tr(s, "Who should use each token, best use first", "À qui donner chaque jeton, le plus rentable en premier") }, .Fill, T_BODY, MUTED, F_TEXT)
     }
     if hunt.drops { drops_view(s, mut v, w); return }
     let roomy = w >= 820.0
-    table(mut v, "held", rows_height(r.tokens.len(), 56.0)) { mut v =>
+    table(mut v, "held", rows_height(r.tokens.len(), 60.0)) { mut v =>
         table_head(mut v) { mut v =>
             th(mut v, "n", tr(s, "Token", "Jeton"), .Fill)
-            if roomy { th(mut v, "h", tr(s, "Held by", "Chez"), .Fixed(150.0)) }
-            th(mut v, "w", tr(s, "Give it to", "À donner à"), .Fixed(232.0))
-            th(mut v, "g", tr(s, "Unlocks", "Débloque"), .Fixed(150.0))
+            if roomy { th(mut v, "h", tr(s, "Held by", "Chez"), .Fixed(140.0)) }
+            th(mut v, "w", tr(s, "Give it to", "À donner à"), .Fixed(token_who_w(roomy)))
+            th(mut v, "g", tr(s, "Unlocks", "Débloque"), .Fixed(156.0))
         }
         v.scroll("rows", ui.Box { h: .Fill }) { mut v =>
-            if r.tokens.is_empty() { empty_rows(mut v, tr(s, "No raid token in your bags.", "Aucun jeton de raid dans vos sacs.")) }
+            if r.tokens.is_empty() { empty_rows(mut v, tr(s, "No raid token in your bags. See which ones to collect in raids.", "Aucun jeton de raid dans vos sacs. Voyez ceux à récupérer en raid.")) }
             for i in 0..r.tokens.len() {
                 token_row(s, mut v, i, r.tokens[i], roomy)
                 if i + 1 < r.tokens.len() { rule_line(mut v, "l$i") }
@@ -395,43 +475,54 @@ priv fn tokens_view(s: State, mut v: ui.View<Msg>, w: f32) {
     }
 }
 
+priv fn token_who_w(roomy: bool) -> f32 { if roomy { 232.0 } else { 188.0 } }
+
 priv fn token_row(s: State, mut v: ui.View<Msg>, i: u64, t: HuntToken, roomy: bool) {
     let r = s.cache.hunt.report
-    let st = row_style(mut v, false)
-    v.row_ix(i, ui.Box { style: st, align: .Center, h: .Fixed(56.0), pad: ui.Insets.xy(16.0, 0.0), gap: 12.0 }) { mut v =>
-        v.row("n", ui.Box { align: .Center, gap: 11.0 }) { mut v =>
-            game_tile_or(mut v, s.icons, "g", item_icon(t.itemId), .Tag, if t.state == "use" { AMBER } else { MUTED }, 34.0)
+    let bank = tr(s, "Warband bank", "Banque")
+    v.row_ix(i, ui.Box { align: .Center, h: .Fixed(60.0), pad: ui.Insets.xy(16.0, 0.0), gap: 12.0 }) { mut v =>
+        v.row("n", ui.Box { align: .Center, gap: 12.0 }) { mut v =>
+            game_tile(mut v, s.icons, "g", item_icon(t.itemId), .Tag, 36.0)
             v.col("t", ui.Box { gap: 1.0 }) { mut v =>
-                cell(mut v, "n", if t.count > 1 { "${t.name} ×${t.count}" } else { t.name }, .Fill, 13.0, if t.state == "use" { WHITE } else { SOFT }, F_MED)
+                cell(mut v, "n", if t.count > 1 { "${t.name} ×${t.count}" } else { t.name }, .Fill, T_BODY, if t.state == "use" { WHITE } else { SOFT }, F_MED)
                 let about = Vec.new<str>()
+                if !roomy { about.push(if t.holder.is_empty() { bank.clone() } else { t.holder.clone() }) }
                 if t.level > 0 { about.push(level_name(s, t.level)) }
                 let raid = raid_name(r, t.raidId)
                 if !raid.is_empty() { about.push(move raid) }
                 about.push(if t.free { tr(s, "can change hands", "transférable") } else { tr(s, "soulbound", "lié au personnage") })
-                cell(mut v, "s", std.text.join(about, " · "), .Fill, 11.5, MUTED, F_TEXT)
+                cell(mut v, "s", std.text.join(about, " · "), .Fill, T_META, MUTED, F_TEXT)
             }
         }
-        if roomy { person(s, mut v, "h", if t.holder.is_empty() { tr(s, "Warband bank", "Banque") } else { t.holder.clone() }, 150.0) }
+        if roomy && !t.holder.is_empty() { person(s, mut v, "h", t.holder, 140.0) }
+        if roomy && t.holder.is_empty() {
+            v.row("h", ui.Box { w: .Fixed(140.0), align: .Center, gap: 8.0 }) { mut v =>
+                v.row("i", ui.Box { w: .Fixed(22.0), justify: .Center }) { mut v => icon(mut v, "g", .Bank, MUTED, 16.0) }
+                cell(mut v, "n", bank, .Fill, T_BODY, BODY, F_TEXT)
+            }
+        }
         if t.uses.is_empty() {
-            cell(mut v, "none", if t.state == "unknown" { tr(s, "Appearances not scanned", "Apparences non relevées") } else { tr(s, "Nothing new to unlock", "Plus rien à débloquer") }, .Fixed(394.0), 12.5, MUTED, F_TEXT)
+            cell(mut v, "none", if t.state == "unknown" { tr(s, "Appearances not scanned", "Apparences non relevées") } else { tr(s, "Nothing new to unlock", "Plus rien à débloquer") }, .Fixed(token_who_w(roomy) + 168.0), T_BODY, MUTED, F_TEXT)
             return
         }
         let use = t.uses[0]
-        v.row("w", ui.Box { w: .Fixed(232.0), align: .Center, gap: 9.0 }) { mut v =>
-            if use.who.is_empty() { dot(mut v, "d", wow_class_color(use.classId), 9.0) } else { avatar(s, mut v, "a", row_owner(s, use.who[0]), 26.0) }
+        v.row("w", ui.Box { w: .Fixed(token_who_w(roomy)), align: .Center, gap: 10.0 }) { mut v =>
+            if use.who.is_empty() { dot(mut v, "d", wow_class_color(use.classId), 10.0) } else { avatar(s, mut v, "a", row_owner(s, use.who[0]), 28.0) }
             v.col("t", ui.Box { gap: 1.0 }) { mut v =>
-                cell(mut v, "n", if use.who.is_empty() { wow_class_name(use.classId, s.french) } else { use.who[0].clone() }, .Fill, 12.5, WHITE, F_MED)
+                cell(mut v, "n", if use.who.is_empty() { wow_class_name(use.classId, s.french) } else { use.who[0].clone() }, .Fill, T_BODY, WHITE, F_MED)
                 let extra = t.uses.len() - 1
                 let class = if use.classId > 0 { wow_class_name(use.classId, s.french) } else { tr(s, "Any class", "Toutes classes") }
-                cell(mut v, "c", if extra > 0 { tr(s, "$class, or $extra more", "$class, ou $extra autre${if extra > 1 { "s" } else { "" }}") } else { class }, .Fill, 11.5, MUTED, F_TEXT)
+                cell(mut v, "c", if extra > 0 { tr(s, "$class, or $extra more", "$class, ou $extra autre${if extra > 1 { "s" } else { "" }}") } else { class }, .Fill, T_META, MUTED, F_TEXT)
             }
         }
-        v.col("g", ui.Box { w: .Fixed(150.0), gap: 2.0 }) { mut v =>
+        v.col("g", ui.Box { w: .Fixed(156.0), gap: 2.0 }) { mut v =>
             let last = use.total > 0 && use.owned + 1 >= use.total
-            if last { pill(mut v, "p", tr(s, "Set complete · +${use.gain}", "Ensemble fini · +${use.gain}"), GREEN) }
-            else {
-                cell(mut v, "s", slot_label(s, use.slot), .Fill, 12.5, 0xd6d6da, F_MED)
-                cell(mut v, "p", if use.total > 0 { tr(s, "set ${use.owned}/${use.total}", "ensemble ${use.owned}/${use.total}") } else { tr(s, "new appearance", "nouvelle apparence") }, .Fill, 11.5, MUTED, F_TEXT)
+            if last {
+                mark_view(mut v, "p", tr(s, "Completes the set", "Termine l’ensemble"), .Done, GREEN, .Fill)
+                cell(mut v, "s", "+${gain_text(s, use.gain)}", .Fill, T_META, MUTED, F_TEXT)
+            } else {
+                cell(mut v, "s", slot_label(s, use.slot), .Fill, T_BODY, BODY, F_TEXT)
+                cell(mut v, "p", if use.total > 0 { tr(s, "set at ${use.owned}/${use.total}", "ensemble à ${use.owned}/${use.total}") } else { tr(s, "new appearance", "nouvelle apparence") }, .Fill, T_META, MUTED, F_TEXT)
             }
         }
     }
@@ -448,19 +539,19 @@ priv fn drops_view(s: State, mut v: ui.View<Msg>, w: f32) {
     for i in 0..r.drops.len() { if r.drops[i].raidId == active { rows.push(i) } }
     v.row("body", ui.Box { h: .Fill, gap: GAP }) { mut v =>
         pane(s, mut v, "Raids", raids, active, pick_raid)
-        let room = w - 264.0 - GAP - 34.0
-        let per = chips_per_line(room)
+        let room = w - PANE_W - GAP - 32.0
+        let per = std.num.clamp<f32>((room + 8.0) / 236.0, 1.0, 6.0).to_u64()
         let tall: f32 = 0.0
         for i in rows {
             let lines = (r.drops[i].needs.len() + per - 1) / per
-            tall += 49.0 + lines.to_f32() * 35.0
+            tall += 73.0 + lines.to_f32() * 36.0
         }
         // No header here: the frame alone, without the 41 units a header takes.
-        table(mut v, "drops", if rows.is_empty() { 110.0 } else { tall - 40.0 }) { mut v =>
+        table(mut v, "drops", if rows.is_empty() { 110.0 } else { tall - 41.0 }) { mut v =>
             v.scroll("rows", ui.Box { h: .Fill }) { mut v =>
                 if rows.is_empty() { empty_rows(mut v, tr(s, "No token left to collect.", "Plus aucun jeton à récupérer.")) }
                 for i in 0..rows.len() {
-                    drop_row(s, mut v, i, r.drops[rows[i]], per)
+                    drop_row(s, mut v, i, r.drops[rows[i]], per, room)
                     if i + 1 < rows.len() { rule_line(mut v, "l$i") }
                 }
             }
@@ -468,30 +559,31 @@ priv fn drops_view(s: State, mut v: ui.View<Msg>, w: f32) {
     }
 }
 
-priv fn chips_per_line(room: f32) -> u64 { std.num.max<u64>(1, std.num.clamp<f32>(room / 212.0, 1.0, 6.0).to_u64()) }
-
-// Token on one line, then one tag per class with the difficulties it lacks.
-priv fn drop_row(s: State, mut v: ui.View<Msg>, i: u64, d: HuntDrop, per: u64) {
-    v.col_ix(i, ui.Box { gap: 9.0, pad: ui.Insets.xy(16.0, 12.0) }) { mut v =>
-        v.row("t", ui.Box { align: .Center, gap: 10.0 }) { mut v =>
-            game_tile(mut v, s.icons, "g", item_icon(d.itemId), .Tag, 24.0)
-            cell(mut v, "n", d.name, .Fill, 13.0, WHITE, F_MED)
-            label(mut v, "b", if d.slot > 0 && !d.boss.is_empty() { "${slot_label(s, d.slot)} · ${d.boss}" } else if d.slot > 0 { slot_label(s, d.slot) } else { d.boss.clone() }, 12.0, MUTED, F_TEXT)
+// Token and where it drops, then one tag per class with the difficulties it lacks.
+priv fn drop_row(s: State, mut v: ui.View<Msg>, i: u64, d: HuntDrop, per: u64, room: f32) {
+    let each = (room - 8.0 * (per - 1).to_f32()) / per.to_f32()
+    v.col_ix(i, ui.Box { gap: 8.0, pad: ui.Insets.xy(16.0, 16.0) }) { mut v =>
+        v.row("t", ui.Box { align: .Center, gap: 12.0, h: .Fixed(40.0) }) { mut v =>
+            game_tile(mut v, s.icons, "g", item_icon(d.itemId), .Tag, 36.0)
+            v.col("t", ui.Box { gap: 1.0 }) { mut v =>
+                cell(mut v, "n", d.name, .Fill, T_STRONG, WHITE, F_MED)
+                cell(mut v, "b", if d.slot > 0 && !d.boss.is_empty() { "${slot_label(s, d.slot)} · ${d.boss}" } else if d.slot > 0 { slot_label(s, d.slot) } else { d.boss.clone() }, .Fill, T_META, MUTED, F_TEXT)
+            }
         }
         let at: u64 = 0
         while at < d.needs.len() {
-            v.row_at("line", at, ui.Box { gap: 6.0 }) { mut v =>
+            v.row_at("line", at, ui.Box { gap: 8.0 }) { mut v =>
                 for k in at..std.num.min<u64>(at + per, d.needs.len()) {
                     let need = d.needs[k]
                     let tags = Vec.new<str>()
                     let order = need.levels.clone()
                     order.sort()
                     for l in order { tags.push(level_tag(s, l)) }
-                    let st = v.style(ui.Style { bg: .Some(rgb(INSET)), border: .Some(rgb(LINE)), border_w: 1.0, corners: .Capsule })
-                    v.row_ix(k, ui.Box { style: st, w: .Fixed(206.0), h: .Fixed(26.0), align: .Center, gap: 6.0, pad: ui.Insets.xy(10.0, 0.0) }) { mut v =>
-                        dot(mut v, "d", wow_class_color(need.classId), 7.0)
-                        cell(mut v, "c", wow_class_name(need.classId, s.french), .Fill, 12.0, 0xd6d6da, F_MED)
-                        label(mut v, "l", std.text.join(tags, " "), 11.5, MUTED, F_TEXT)
+                    let st = inset(mut v)
+                    v.row_ix(k, ui.Box { style: st, w: .Fixed(each), h: .Fixed(28.0), align: .Center, gap: 8.0, pad: ui.Insets.xy(10.0, 0.0) }) { mut v =>
+                        dot(mut v, "d", wow_class_color(need.classId), 8.0)
+                        cell(mut v, "c", wow_class_name(need.classId, s.french), .Fill, T_META, BODY, F_MED)
+                        label(mut v, "l", std.text.join(tags, " "), T_META, SOFT, F_TEXT)
                     }
                 }
             }
@@ -511,24 +603,23 @@ priv fn coins_view(s: State, mut v: ui.View<Msg>, w: f32) {
     let rows = Vec.new<PaneRow>()
     for i in 0..r.purses.len() {
         let x = r.purses[i]
-        rows.push(PaneRow { id: i.to_i64(), name: purse_name(s, x), tile: true, icon: price_icon(x.id), count: compact(s, x.have), sub: tr(s, "${grouped(s, x.ready)} affordable, ${x.near} close", "${plural(s, x.ready, "payable", "payable")}, ${x.near} proche${if x.near > 1 { "s" } else { "" }}") })
+        let near = if x.near == 0 { "" } else { tr(s, ", ${x.near} close", ", ${plural(s, x.near, "proche", "proche")}") }
+        rows.push(PaneRow { id: i.to_i64(), name: purse_name(s, x), tile: true, icon: price_icon(x.id), sub: "${compact(s, x.have)} · ${tr(s, "${grouped(s, x.ready)} affordable", plural(s, x.ready, "payable", "payable"))}$near" })
     }
     v.row("body", ui.Box { h: .Fill, gap: GAP }) { mut v =>
         pane(s, mut v, tr(s, "Currencies", "Monnaies"), rows, at.to_i64(), pick_purse)
         v.col("right", ui.Box { h: .Fill, gap: GAP }) { mut v =>
-            let st = card(mut v)
-            v.row("purse", ui.Box { style: st, h: .Fixed(74.0), align: .Center, gap: 14.0, pad: ui.Insets { left: 18.0, right: 14.0 } }) { mut v =>
-                game_tile(mut v, s.icons, "g", price_icon(p.id), .Gold, 40.0)
+            v.row("purse", ui.Box { h: .Fixed(56.0), align: .Center, gap: 14.0 }) { mut v =>
+                game_tile(mut v, s.icons, "g", price_icon(p.id), .Gold, 44.0)
                 v.col("n", ui.Box { gap: 2.0 }) { mut v =>
-                    v.row("q", ui.Box { align: .Baseline, gap: 7.0 }) { mut v =>
-                        label(mut v, "a", grouped(s, p.have), 24.0, WHITE, F_DISP)
-                        cell(mut v, "b", purse_name(s, p), .Fill, 13.0, SOFT, F_TEXT)
+                    v.row("q", ui.Box { align: .Baseline, gap: 8.0 }) { mut v =>
+                        label(mut v, "a", grouped(s, p.have), T_FIGURE, WHITE, F_DISP)
+                        cell(mut v, "b", purse_name(s, p), .Fill, T_STRONG, SOFT, F_TEXT)
                     }
-                    cell(mut v, "o", purse_owner(s, p), .Fill, 12.0, MUTED, F_TEXT)
+                    cell(mut v, "o", purse_owner(s, p), .Fill, T_BODY, MUTED, F_TEXT)
                 }
-                state_filter(s, mut v)
             }
-            offers_table(s, mut v, p.offers, w - 264.0 - GAP, false)
+            offers_table(s, mut v, p.offers, w - PANE_W - GAP, false)
         }
     }
 }
@@ -550,64 +641,37 @@ priv fn state_filter(s: State, mut v: ui.View<Msg>) {
     }
 }
 
-priv fn filter_chip(mut v: ui.View<Msg>, key: str, glyph: Option<Glyph>, dot_ink: Option<u32>, ink: u32, text: str, count: str, active: bool, move msg: Msg) {
-    let st = v.style(ui.Style {
-        corners: .Capsule, animate: true, border_w: 1.0,
-        bg: .Some(if active { blend(ink, CARD, 0.18) } else { ui.Color.clear() }),
-        hover_bg: .Some(if active { blend(ink, CARD, 0.24) } else { rgb(INSET) }),
-        border: .Some(if active { blend(ink, LINE_STRONG, 0.55) } else { rgb(LINE) }),
-        hover_border: .Some(rgb(LINE_STRONG)),
-    })
-    v.row(key, ui.Box { style: st, w: .Hug, h: .Fixed(26.0), align: .Center, gap: 5.0, pad: ui.Insets.xy(10.0, 0.0) }) { mut v =>
-        if glyph is .Some(g) { icon(mut v, "g", g, if active { ink } else { MUTED }, 12.5) }
-        if dot_ink is .Some(d) { dot(mut v, "d", d, 6.5) }
-        label(mut v, "t", text, 12.0, if active { WHITE } else { SOFT }, F_MED)
-        if !count.is_empty() { label(mut v, "c", count, 11.0, if active { SOFT } else { MUTED }, F_TEXT) }
-    }
-    v.on_click(move msg)
-}
-
-priv struct FilterChipItem {
+priv struct FilterOption {
     key: str
-    glyph: Option<Glyph> = .None
-    dotInk: Option<u32> = .None
-    ink: u32 = WHITE
     text: str
-    count: str = ""
+    count: str
+    dotInk: Option<u32> = .None
+    // First of its group: a rule parts it from the previous one.
+    first: bool = false
     active: bool = false
-    msg: Msg = .Idle
+    msg: Msg
 }
 
-priv fn chip_est_w(c: FilterChipItem) -> f32 {
-    let base: f32 = 22.0 + c.text.len().to_f32() * 6.8 + c.count.len().to_f32() * 6.2
-    let extra: f32 = (if c.glyph is .Some(_) { 18.0 } else { 0.0 }) + (if c.dotInk is .Some(_) { 12.0 } else { 0.0 }) + (if !c.count.is_empty() { 5.0 } else { 0.0 })
-    base + extra
+priv fn option_w(mut v: ui.View<Msg>, o: FilterOption) -> f32 {
+    v.measure_text(o.text, ui.Font.sized(T_BODY, F_MED)) + v.measure_text(o.count, ui.Font.sized(T_META, F_TEXT)) + 26.0 + (if o.dotInk is .Some(_) { 14.0 } else { 0.0 })
 }
 
-priv fn draw_chip_lines(mut v: ui.View<Msg>, prefix: str, items: Vec<FilterChipItem>, room: f32) {
-    let limit = std.num.max<f32>(room, 260.0)
-    let at: u64 = 0
-    let line_idx: u64 = 0
-    while at < items.len() {
-        let used: f32 = 0.0
-        let end = at
-        while end < items.len() {
-            let cw = chip_est_w(items[end])
-            if end > at && used + 6.0 + cw > limit { break }
-            used += (if end > at { 6.0 } else { 0.0 }) + cw
-            end += 1
-        }
-        v.row_at(prefix, line_idx, ui.Box { align: .Center, gap: 6.0 }) { mut v =>
-            for j in at..end {
-                let c = items[j]
-                filter_chip(mut v, c.key, c.glyph, c.dotInk, c.ink, c.text, c.count, c.active, c.msg.clone())
-            }
-        }
-        at = end
-        line_idx += 1
+priv fn filter_option(mut v: ui.View<Msg>, o: FilterOption) {
+    let st = v.style(ui.Style {
+        radius: 8.0, animate: true, bg: .Some(if o.active { rgb(RAISED) } else { ui.Color.clear() }),
+        hover_bg: .Some(rgb(if o.active { PRESSED } else { INSET })), pressed_bg: .Some(rgb(PRESSED)),
+    })
+    v.row(o.key, ui.Box { style: st, w: .Hug, h: .Fixed(32.0), align: .Center, gap: 6.0, pad: ui.Insets.xy(10.0, 0.0) }) { mut v =>
+        if o.dotInk is .Some(d) { dot(mut v, "d", d, 8.0) }
+        label(mut v, "t", o.text, T_BODY, if o.active { WHITE } else { SOFT }, F_MED)
+        label(mut v, "c", o.count, T_META, if o.active { SOFT } else { MUTED }, F_TEXT)
     }
+    v.on_click(o.msg.clone())
+    if o.active { v.describe(ui.SELECTED, "") }
 }
 
+// One toolbar for state, type and quality. A group moves to the next line whole while it fits there.
+// A type or quality group with a single choice filters nothing, so it stays out.
 priv fn offer_filter_bar(s: State, mut v: ui.View<Msg>, offers: Vec<HuntOffer>, w: f32, standing: bool) {
     let want_state = s.cache.hunt.state
     let want_kind = s.cache.hunt.kind
@@ -632,42 +696,69 @@ priv fn offer_filter_bar(s: State, mut v: ui.View<Msg>, offers: Vec<HuntOffer>, 
         }
     }
 
-    let kind_chips = Vec.new<FilterChipItem>()
-    kind_chips.push(FilterChipItem {
-        key: "k-all", ink: WHITE, text: tr(s, "All types", "Tous types"), count: grouped(s, kind_total),
-        active: want_kind == "all", msg: .SetHuntKind("all"),
-    })
+    let by_kind: Vec<FilterOption> = [FilterOption {
+        key: "k-all", text: tr(s, "All types", "Tous types"), count: grouped(s, kind_total), first: true, active: want_kind == "all", msg: .SetHuntKind("all"),
+    }]
     for i in 0..kinds.len() {
         let k = kinds[i]
         let n = kind_counts[i]
         if n == 0 && want_kind != k { continue }
-        kind_chips.push(FilterChipItem {
-            key: "k-$k", glyph: .Some(hunt_kind_glyph(k)), ink: hunt_kind_ink(k), text: hunt_kind_plural(s, k),
-            count: grouped(s, n), active: want_kind == k, msg: .SetHuntKind(k.clone()),
-        })
+        by_kind.push(FilterOption { key: "k-$k", text: hunt_kind_plural(s, k), count: grouped(s, n), active: want_kind == k, msg: .SetHuntKind(k.clone()) })
     }
-
-    let qual_chips = Vec.new<FilterChipItem>()
-    qual_chips.push(FilterChipItem {
-        key: "q-0", ink: WHITE, text: tr(s, "All qualities", "Toutes qualités"), count: grouped(s, q_total),
-        active: want_q == 0, msg: .SetHuntQuality(0),
-    })
+    let by_quality: Vec<FilterOption> = [FilterOption {
+        key: "q-0", text: tr(s, "All qualities", "Toutes qualités"), count: grouped(s, q_total), first: true, active: want_q == 0, msg: .SetHuntQuality(0),
+    }]
     for q in [5i64, 4i64, 3i64, 2i64, 1i64] {
         let n = q_counts[q.to_u64()]
         if n == 0 && want_q != q { continue }
-        let ink = quality_ink(q)
-        qual_chips.push(FilterChipItem {
-            key: "q-$q", dotInk: .Some(ink), ink, text: quality_label(s, q),
-            count: grouped(s, n), active: want_q == q, msg: .SetHuntQuality(q),
-        })
+        by_quality.push(FilterOption { key: "q-$q", dotInk: .Some(quality_ink(q)), text: quality_label(s, q), count: grouped(s, n), active: want_q == q, msg: .SetHuntQuality(q) })
     }
 
-    let room = w - 28.0
-    let st = card(mut v)
-    v.col("filters", ui.Box { style: st, gap: 7.0, pad: ui.Insets.xy(14.0, 10.0) }) { mut v =>
-        draw_chip_lines(mut v, "kline", kind_chips, room)
-        draw_chip_lines(mut v, "qline", qual_chips, room)
+    let options = Vec.new<FilterOption>()
+    // Index in options where each line after the first starts.
+    let breaks = Vec.new<u64>()
+    let used: f32 = if standing { 0.0 } else { 240.0 }
+    for group in [by_kind, by_quality] {
+        if group.len() <= 2 && group[0].active { continue }
+        let whole: f32 = 0.0
+        for o in group { whole += option_w(mut v, o) + 4.0 }
+        for o in group {
+            let need = option_w(mut v, o) + if o.first { 21.0 } else { 4.0 }
+            if used > 0.0 && (used + need > w || (o.first && used + 21.0 + whole > w && whole <= w)) { breaks.push(options.len()); used = 0.0 }
+            used += need
+            options.push(o.clone())
+        }
     }
+    if standing && options.is_empty() { return }
+    breaks.push(options.len())
+    v.col("filters", ui.Box { gap: 4.0 }) { mut v =>
+        let at: u64 = 0
+        for line in 0..breaks.len() {
+            v.row_at("line", line, ui.Box { align: .Center, gap: 4.0 }) { mut v =>
+                if line == 0 && !standing { state_filter(s, mut v) }
+                for j in at..breaks[line] {
+                    if options[j].first && (j > at || (line == 0 && !standing)) {
+                        v.row("sep$j", ui.Box { w: .Fixed(17.0), h: .Fixed(16.0), justify: .Center }) { mut v =>
+                            let ink = v.style(ui.Style { bg: .Some(rgb(LINE_STRONG)) })
+                            v.rect("r", ui.Box { w: .Fixed(1.0), h: .Fixed(16.0), style: ink })
+                        }
+                    }
+                    filter_option(mut v, options[j])
+                }
+            }
+            at = breaks[line]
+        }
+    }
+}
+
+// What a price cell shows: the first price, then the others on a second line.
+priv struct PriceLines { first: str, rest: str }
+
+priv fn price_lines(s: State, o: HuntOffer) -> PriceLines {
+    let parts = price_text(s, o).split(" + ")
+    let rest = Vec.new<str>()
+    for i in 1..parts.len() { rest.push(parts[i].clone()) }
+    PriceLines { first: parts[0].clone(), rest: if rest.is_empty() { "" } else { "+ ${std.text.join(rest, " + ")}" } }
 }
 
 priv fn offers_table(s: State, mut v: ui.View<Msg>, offers: Vec<HuntOffer>, w: f32, standing: bool) {
@@ -681,44 +772,58 @@ priv fn offers_table(s: State, mut v: ui.View<Msg>, offers: Vec<HuntOffer>, w: f
     }
     let shown = std.num.min<u64>(rows.len(), s.cache.hunt.offerLimit)
     let more = rows.len() > shown
-    let price_w = std.num.clamp<f32>(w * 0.26, 130.0, 230.0)
-    let roomy = w >= 640.0
-    table(mut v, "offers", rows_height(shown + (if more { 1u64 } else { 0u64 }), 54.0)) { mut v =>
+    // As wide as the longest price: only that one is measured, the text cache is small.
+    let longest = ""
+    for i in 0..shown {
+        let p = price_lines(s, offers[rows[i]])
+        if p.first.len() > longest.len() { longest = p.first.clone() }
+        if p.rest.len() > longest.len() { longest = p.rest.clone() }
+    }
+    let price_w = std.num.clamp<f32>(v.measure_text(longest, ui.Font.sized(T_BODY, F_TEXT)) + 34.0, 90.0, w * 0.4)
+    let who_w: f32 = if w >= 640.0 { 116.0 } else { 104.0 }
+    // Without room for a readable name, the price takes the line under it instead of a column.
+    let roomy = w - price_w - who_w - (if standing { 100.0 } else { 0.0 }) >= 430.0
+    table(mut v, "offers", rows_height(shown + (if more { 1u64 } else { 0u64 }), 56.0)) { mut v =>
         table_head(mut v) { mut v =>
             th(mut v, "n", tr(s, "Reward", "Récompense"), .Fill)
-            if standing && roomy { th(mut v, "l", tr(s, "Standing", "Palier"), .Fixed(82.0)) }
-            th(mut v, "p", tr(s, "Price", "Prix"), .Fixed(price_w))
-            if roomy { th(mut v, "w", tr(s, "Buyer", "Acheteur"), .Fixed(116.0)) }
+            if standing && roomy { th(mut v, "l", tr(s, "Standing", "Palier"), .Fixed(88.0)) }
+            if roomy { th(mut v, "p", tr(s, "Price", "Prix"), .Fixed(price_w)) }
+            th(mut v, "w", tr(s, "Buyer", "Acheteur"), .Fixed(who_w))
             th(mut v, "s", tr(s, "State", "État"), .Fixed(96.0))
         }
         v.scroll("rows", ui.Box { h: .Fill }) { mut v =>
-            if rows.is_empty() { empty_rows(mut v, tr(s, "Nothing matches this filter.", "Rien ne correspond à ce filtre.")) }
+            if rows.is_empty() { empty_rows(mut v, tr(s, "Nothing matches these filters. Widen the state, type or quality.", "Rien ne correspond à ces filtres. Élargissez l’état, le type ou la qualité.")) }
             for i in 0..shown {
                 let o = offers[rows[i]]
-                let st = row_style(mut v, false)
                 let title_ink: u32 = if o.quality >= 2 { quality_ink(o.quality) } else { WHITE }
-                v.row_ix(i, ui.Box { style: st, align: .Center, h: .Fixed(54.0), pad: ui.Insets.xy(16.0, 0.0), gap: 12.0 }) { mut v =>
-                    v.row("n", ui.Box { align: .Center, gap: 11.0 }) { mut v =>
-                        game_tile_or(mut v, s.icons, "g", gift_icon(o.kind, o.id), hunt_kind_glyph(o.kind), hunt_kind_ink(o.kind), 32.0)
+                v.row_ix(i, ui.Box { align: .Center, h: .Fixed(56.0), pad: ui.Insets.xy(16.0, 0.0), gap: 12.0 }) { mut v =>
+                    v.row("n", ui.Box { align: .Center, gap: 12.0 }) { mut v =>
+                        game_tile(mut v, s.icons, "g", gift_icon(o.kind, o.id), hunt_kind_glyph(o.kind), 34.0)
                         v.col("t", ui.Box { gap: 1.0 }) { mut v =>
-                            cell(mut v, "n", if o.kind == "ensembles" && o.gain > 0 { "${o.name} · +${o.gain}" } else { o.name }, .Fill, 13.0, title_ink, F_MED)
-                            cell(mut v, "v", if standing && !roomy { "${standing_label(s, first_step(o))} · ${vendor_text(s, o)}" } else { vendor_text(s, o) }, .Fill, 11.5, MUTED, F_TEXT)
+                            cell(mut v, "n", if o.kind == "ensembles" && o.gain > 0 { "${o.name} · +${o.gain}" } else { o.name }, .Fill, T_BODY, title_ink, F_MED)
+                            cell(mut v, "v", if roomy { vendor_text(s, o) } else if standing { "${price_text(s, o)} · ${standing_label(s, first_step(o))}" } else { "${price_text(s, o)} · ${vendor_text(s, o)}" }, .Fill, T_META, MUTED, F_TEXT)
                         }
                     }
-                    if standing && roomy { cell(mut v, "l", standing_label(s, first_step(o)), .Fixed(82.0), 12.5, SOFT, F_TEXT) }
-                    v.row("p", ui.Box { w: .Fixed(price_w), align: .Center, gap: 7.0 }) { mut v =>
-                        if !o.prices.is_empty() && o.prices[0].id > 0 { game_tile(mut v, s.icons, "i", price_icon(o.prices[0].id), .Gold, 18.0) }
-                        cell(mut v, "t", price_text(s, o), .Fill, 12.5, 0xd6d6da, F_TEXT)
+                    if standing && roomy { cell(mut v, "l", standing_label(s, first_step(o)), .Fixed(88.0), T_BODY, SOFT, F_TEXT) }
+                    if roomy {
+                        let price = price_lines(s, o)
+                        v.row("p", ui.Box { w: .Fixed(price_w), align: .Center, gap: 8.0 }) { mut v =>
+                            if !o.prices.is_empty() && o.prices[0].id > 0 { game_tile(mut v, s.icons, "i", price_icon(o.prices[0].id), .Gold, 18.0) }
+                            v.col("t", ui.Box { gap: 1.0 }) { mut v =>
+                                cell(mut v, "t", price.first, .Fill, T_BODY, BODY, F_TEXT)
+                                if !price.rest.is_empty() { cell(mut v, "r", price.rest, .Fill, T_META, SOFT, F_TEXT) }
+                            }
+                        }
                     }
-                    if roomy { person(s, mut v, "w", o.who, 116.0) }
+                    person(s, mut v, "w", o.who, who_w)
                     let mark = offer_mark(s, o)
-                    v.row("s", ui.Box { w: .Fixed(96.0) }) { mut v => pill(mut v, "p", mark.text, mark.ink) }
+                    mark_view(mut v, "s", mark.text, mark.glyph, mark.ink, .Fixed(96.0))
                 }
                 if i + 1 < shown || more { rule_line(mut v, "l$i") }
             }
             if more {
                 let left = (rows.len() - shown).to_i64()
-                v.row("more", ui.Box { h: .Fixed(50.0), align: .Center, justify: .Center }) { mut v =>
+                v.row("more", ui.Box { h: .Fixed(56.0), align: .Center, justify: .Center }) { mut v =>
                     button(mut v, "more-btn", .None, tr(s, "Show more (${grouped(s, left)} left)", "Afficher plus (${grouped(s, left)} restantes)"), .Plain, .MoreHuntOffers)
                 }
             }
@@ -732,18 +837,19 @@ priv fn chest_strip(s: State, mut v: ui.View<Msg>, w: f32) {
     let r = s.cache.hunt.report
     if r.chests.is_empty() { return }
     let n = std.num.min<u64>(r.chests.len(), if w >= 1000.0 { 3 } else { 2 })
-    let each = (w - GAP * (n - 1).to_f32()) / n.to_f32()
-    v.row("chests", ui.Box { gap: GAP }) { mut v =>
+    // Never wider than a third: a chest is one short line, stretched it would part from its state.
+    let each = std.num.min<f32>((w - 40.0 * (n - 1).to_f32()) / n.to_f32(), 340.0)
+    v.row("chests", ui.Box { gap: 40.0 }) { mut v =>
         for i in 0..n {
             let c = r.chests[i]
-            let st = card(mut v)
-            v.row_ix(i, ui.Box { style: st, w: .Fixed(each), h: .Fixed(66.0), align: .Center, gap: 12.0, pad: ui.Insets.xy(14.0, 0.0) }) { mut v =>
-                game_tile_or(mut v, s.icons, "g", chest_icon(c), .Gift, if c.pending { GREEN } else { AMBER }, 34.0)
-                v.col("t", ui.Box { gap: 2.0 }) { mut v =>
-                    cell(mut v, "n", c.name, .Fill, 13.0, WHITE, F_MED)
-                    cell(mut v, "s", if !c.gifts.is_empty() { tr(s, "May hold ${c.gifts[0].name}", "Peut contenir ${c.gifts[0].name}") } else { tr(s, "Reputation cache", "Coffre de réputation") }, .Fill, 11.5, MUTED, F_TEXT)
+            v.row_ix(i, ui.Box { w: .Fixed(each), h: .Fixed(44.0), align: .Center, gap: 12.0 }) { mut v =>
+                game_tile(mut v, s.icons, "g", chest_icon(c), .Gift, 36.0)
+                v.col("t", ui.Box { gap: 1.0 }) { mut v =>
+                    cell(mut v, "n", tr(s, "${c.name} cache", "Coffre : ${c.name}"), .Fill, T_BODY, WHITE, F_MED)
+                    cell(mut v, "s", if !c.gifts.is_empty() { tr(s, "May hold ${c.gifts[0].name}", "Peut contenir ${c.gifts[0].name}") } else { tr(s, "Reputation cache", "Coffre de réputation") }, .Fill, T_META, MUTED, F_TEXT)
                 }
-                pill(mut v, "p", if c.pending { tr(s, "To open", "À ouvrir") } else { "${part_of(c.current, c.max) / 10}${if s.french { " %" } else { "%" }}" }, if c.pending { GREEN } else { AMBER })
+                if c.pending { mark_view(mut v, "p", tr(s, "To open", "À ouvrir"), .Done, GREEN, .Hug) }
+                else { mark_view(mut v, "p", permille_text(s, part_of(c.current, c.max)), .Hourglass, BLUE, .Hug) }
             }
         }
     }
@@ -759,28 +865,30 @@ priv fn standing_view(s: State, mut v: ui.View<Msg>, w: f32) {
     let rows = Vec.new<PaneRow>()
     for i in 0..r.factions.len() {
         let x = r.factions[i]
+        let close = x.need > 0
         rows.push(PaneRow {
-            id: i.to_i64(), name: x.name.clone(), part: if x.need > 0 { part_of(x.have, x.need) } else { -1 }, section: if x.need > 0 { tr(s, "Close to a step", "Palier proche") } else { tr(s, "Shelves already open", "Déjà accessibles") },
-            count: "${if x.need > 0 { x.behind } else { x.open }}",
+            id: i.to_i64(), name: x.name.clone(), part: if close { part_of(x.have, x.need) } else { -1 }, section: if close { tr(s, "Close to a step", "Palier proche") } else { tr(s, "Shelves already open", "Déjà accessibles") },
+            count: if close { permille_text(s, part_of(x.have, x.need)) } else { "" }, sub: if close { tr(s, "${plural(s, x.behind, "reward", "")} to unlock", "${plural(s, x.behind, "", "récompense")} à débloquer") } else { plural(s, x.open, "reward", "récompense") },
         })
     }
     v.row("body", ui.Box { h: .Fill, gap: GAP }) { mut v =>
         pane(s, mut v, tr(s, "Factions", "Factions"), rows, at.to_i64(), pick_faction)
         v.col("right", ui.Box { h: .Fill, gap: GAP }) { mut v =>
-            let st = card(mut v)
-            v.row("fac", ui.Box { style: st, h: .Fixed(74.0), align: .Center, gap: 18.0, pad: ui.Insets { left: 18.0, right: 18.0 } }) { mut v =>
-                v.col("n", ui.Box { gap: 3.0 }) { mut v =>
-                    cell(mut v, "a", f.name, .Fill, 16.0, WHITE, F_SEMI)
-                    cell(mut v, "b", faction_note(s, f, w >= 900.0), .Fill, 12.5, MUTED, F_TEXT)
+            v.row("fac", ui.Box { h: .Fixed(56.0), align: .Center, gap: 16.0 }) { mut v =>
+                v.col("n", ui.Box { gap: 4.0 }) { mut v =>
+                    cell(mut v, "a", f.name, .Fill, 20.0, WHITE, F_HEAD)
+                    v.describe_heading()
+                    cell(mut v, "b", faction_note(s, f, w >= 900.0), .Fill, T_BODY, MUTED, F_TEXT)
                 }
                 if f.need > 0 {
-                    v.col("p", ui.Box { w: .Fixed(170.0), gap: 7.0 }) { mut v =>
-                        cell_right(mut v, "t", "${grouped(s, f.have)} / ${grouped(s, f.need)}", .Fill, 12.5, SOFT, F_MED)
-                        bar(mut v, "b", ratio(f.have, f.need), AMBER, 170.0, 6.0)
+                    let bar_w: f32 = if w >= 860.0 { 220.0 } else { 120.0 }
+                    v.col("p", ui.Box { w: .Fixed(bar_w), gap: 8.0 }) { mut v =>
+                        cell_right(mut v, "t", "${grouped(s, f.have)} / ${grouped(s, f.need)}", .Fill, T_BODY, WHITE, F_MED)
+                        bar(mut v, "b", ratio(f.have, f.need), level_ink(f.have, f.need), bar_w, 6.0)
                     }
-                } else { pill(mut v, "p", tr(s, "${f.ready} affordable", "${plural(s, f.ready, "payable", "payable")}"), GREEN) }
+                } else { mark_view(mut v, "p", tr(s, "${f.ready} affordable", "${plural(s, f.ready, "payable", "payable")}"), .Done, GREEN, .Hug) }
             }
-            offers_table(s, mut v, f.offers, w - 264.0 - GAP, true)
+            offers_table(s, mut v, f.offers, w - PANE_W - GAP, true)
         }
     }
 }

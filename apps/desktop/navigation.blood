@@ -1,6 +1,7 @@
 namespace wowthing
 
-// Sidebar (full or icon rail), top bar and command palette.
+// Sidebar (full or icon rail) and command palette. The sidebar also holds the app-wide actions,
+// so a page starts with its own title.
 
 const SIDE_W: f32 = 252.0
 const RAIL_W: f32 = 64.0
@@ -31,33 +32,6 @@ fn page_title(s: State) -> str {
     }
 }
 
-priv fn page_group(s: State) -> str {
-    if s.importing { return tr(s, "System", "Système") }
-    match s.page {
-        .Roster | .Everything | .Hunt | .Tasks | .Matrix => tr(s, "Warband", "Bataillon")
-        .Collections | .World | .ProgressMeta => "Collections"
-        .Inventory | .Auctions => tr(s, "Economy", "Économie")
-        .Settings => tr(s, "System", "Système")
-    }
-}
-
-priv fn page_glyph(s: State) -> Glyph {
-    if s.importing { return .Database }
-    match s.page {
-        .Roster => .People
-        .Everything => .Dashboard
-        .Hunt => .Target
-        .Tasks => .Check
-        .Matrix => .Grid
-        .Collections => .Gem
-        .World => .Book
-        .ProgressMeta => if s.cache.metaPage.tab == .Professions { .Hammer } else { .Trophy }
-        .Inventory => .Bag
-        .Auctions => .Gavel
-        .Settings => .Gear
-    }
-}
-
 struct NavSpec {
     key: str
     glyph: Glyph = .Ring
@@ -70,42 +44,34 @@ struct NavSpec {
 }
 
 priv fn nav_row(mut v: ui.View<Msg>, spec: NavSpec, wide: bool, move msg: Msg) {
-    let lit = v.style(ui.Style {
-        radius: 9.0, border_w: 1.0, border: .Some(rgb(0x2c2c2f)),
-        gradient: .Some(ui.Gradient { from: rgb(0x171718), to: rgb(0x2a2a2d) }),
+    let st = v.style(ui.Style {
+        radius: 8.0, animate: true, bg: .Some(if spec.active { rgb(RAISED) } else { ui.Color.clear() }),
+        hover_bg: .Some(rgb(if spec.active { RAISED } else { CARD })), pressed_bg: .Some(rgb(RAISED)),
     })
-    let idle = v.style(ui.Style { radius: 9.0, bg: .Some(ui.Color.clear()), hover_bg: .Some(rgb(0x171718)), inherit_hover: true, animate: true })
-    let tick = v.style(ui.Style { bg: .Some(if spec.active { rgb(WHITE) } else { ui.Color.clear() }), corners: .Capsule })
-    let ink = if spec.active { WHITE } else { SOFT }
-    v.row(spec.key, ui.Box { h: .Fixed(35.0), align: .Center }) { mut v =>
-        if spec.child && wide {
-            let guide = v.style(ui.Style { bg: .Some(rgb(0x2c2c2f)) })
-            v.spacer("in", .Fixed(18.0), .Fill)
-            v.rect("guide", ui.Box { w: .Fixed(1.0), h: .Fill, style: guide })
-            v.spacer("in2", .Fixed(8.0), .Fill)
-        }
+    v.row(spec.key, ui.Box { h: .Fixed(34.0), align: .Center }) { mut v =>
+        // Sub-entries line up with their parent's text.
+        if spec.child && wide { v.spacer("in", .Fixed(26.0), .Fill) }
         v.row("item", ui.Box {
-            style: if spec.active { lit } else { idle }, h: .Fixed(32.0), align: .Center, gap: 10.0,
+            style: st, h: .Fixed(32.0), align: .Center, gap: 10.0,
             justify: if wide { .Start } else { .Center }, pad: ui.Insets.xy(if wide { 10.0 } else { 0.0 }, 0.0),
         }) { mut v =>
             if spec.tag != 0 {
                 let tile = v.style(ui.Style { bg: .Some(blend(spec.tag, RAIL, 0.22)), radius: 5.0 })
                 v.row("tag", ui.Box { style: tile, w: .Fixed(18.0), h: .Fixed(18.0), align: .Center, justify: .Center }) { mut v =>
-                    label(mut v, "l", initial(spec.text), 10.5, spec.tag, F_SEMI)
+                    label(mut v, "l", initial(spec.text), 11.0, spec.tag, F_SEMI)
                 }
             } else if !spec.child || !wide {
-                icon(mut v, "icon", spec.glyph, if spec.active { WHITE } else { 0x85858d }, 16.0)
+                icon(mut v, "icon", spec.glyph, if spec.active { ACCENT } else { MUTED }, 16.0)
+                if !wide { v.describe_image(spec.text) }
             }
             if wide {
-                cell(mut v, "name", spec.text, .Fill, 13.0, ink, F_MED)
-                if !spec.count.is_empty() { label(mut v, "count", spec.count, 11.5, MUTED, F_TEXT) }
+                cell(mut v, "name", spec.text, .Fill, T_BODY, if spec.active { WHITE } else { SOFT }, F_MED)
+                if !spec.count.is_empty() { label(mut v, "count", spec.count, T_META, MUTED, F_TEXT) }
             }
         }
-        // The mark sits on the divider, level with the active entry.
-        v.spacer("gap", .Fixed(if wide { 10.0 } else { 8.0 }), .Fill)
-        v.rect("tick", ui.Box { w: .Fixed(2.0), h: .Fixed(16.0), style: tick })
     }
     v.on_click(move msg)
+    v.describe(if spec.active { ui.SELECTED } else { 0u8 }, spec.count)
 }
 
 priv fn nav_group(mut v: ui.View<Msg>, key: str, text: str, wide: bool) {
@@ -114,7 +80,7 @@ priv fn nav_group(mut v: ui.View<Msg>, key: str, text: str, wide: bool) {
         return
     }
     v.row(key, ui.Box { h: .Fixed(32.0), align: .End, pad: ui.Insets { left: 10.0, bottom: 6.0 } }) { mut v =>
-        label(mut v, "caption", text, 12.0, MUTED, F_MED)
+        label(mut v, "caption", text, T_META, MUTED, F_MED)
     }
 }
 
@@ -126,31 +92,28 @@ fn initial(name: str) -> str {
 }
 
 fn sync_caption(s: State) -> (str, u32) {
-    if s.sync_busy { return (tr(s, "Syncing…", "Synchronisation…"), AMBER) }
+    if s.sync_busy { return (tr(s, "Syncing…", "Synchronisation…"), BLUE) }
+    if s.cache.everything.pending || s.cache.hunt.pending { return (tr(s, "Recounting…", "Recomptage…"), BLUE) }
     if !s.warning.is_empty() || !s.sync_error.is_empty() { return (tr(s, "Needs attention", "À vérifier"), RED) }
-    if s.demo { return (tr(s, "Demo data", "Données de démo"), AMBER) }
+    if s.demo { return (tr(s, "Sample figures", "Chiffres fictifs"), ACCENT) }
     if s.cache.status.bnetUserValid { return ("Battle.net + Collector", GREEN) }
     (tr(s, "Following the Collector file", "Suivi du fichier Collector"), GREEN)
 }
 
+// Shown over the sample roster: one line of context and the way out of it.
 priv fn promo(s: State, mut v: ui.View<Msg>) {
-    let st = v.style(ui.Style { bg: .Some(rgb(CARD)), border: .Some(rgb(LINE)), border_w: 1.0, radius: 12.0 })
-    v.col("promo", ui.Box { style: st, gap: 6.0, pad: ui.Insets.all(13.0) }) { mut v =>
-        v.row("h", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
-            icon(mut v, "g", .Upload, WHITE, 14.0)
-            cell(mut v, "t", tr(s, "Bring your characters", "Importez vos persos"), .Fill, 13.0, WHITE, F_MED)
-            let x = v.style(ui.Style { radius: 5.0, hover_bg: .Some(rgb(RAISED)) })
-            v.row("x", ui.Box { style: x, w: .Fixed(18.0), h: .Fixed(18.0), align: .Center, justify: .Center }) { mut v => icon(mut v, "g", .Close, MUTED, 11.0) }
+    let st = v.style(ui.Style { bg: .Some(rgb(CARD)), radius: 10.0 })
+    v.col("promo", ui.Box { style: st, gap: 8.0, pad: ui.Insets { left: 12.0, right: 8.0, top: 8.0, bottom: 12.0 } }) { mut v =>
+        v.row("h", ui.Box { align: .Center, h: .Fixed(24.0) }) { mut v =>
+            cell(mut v, "t", tr(s, "This is a sample roster", "Ceci est un exemple"), .Fill, T_BODY, WHITE, F_MED)
+            let x = v.style(ui.Style { radius: 6.0, hover_bg: .Some(rgb(RAISED)) })
+            v.row("x", ui.Box { style: x, w: .Fixed(24.0), h: .Fixed(24.0), align: .Center, justify: .Center }) { mut v =>
+                icon(mut v, "g", .Close, MUTED, 12.0)
+                v.describe_image(tr(s, "Close", "Fermer"))
+            }
             v.on_click(.ClosePromo)
         }
-        cell(mut v, "a", tr(s, "These figures are fictional.", "Ces chiffres sont fictifs."), .Fill, 12.0, SOFT, F_TEXT)
-        cell(mut v, "b", tr(s, "Load your Collector file.", "Chargez votre fichier Collector."), .Fill, 12.0, SOFT, F_TEXT)
-        let link = v.style(ui.Style { radius: 6.0, hover_opacity: .Some(0.8) })
-        v.row("go", ui.Box { style: link, w: .Hug, h: .Fixed(24.0), align: .Center, gap: 5.0 }) { mut v =>
-            label(mut v, "t", tr(s, "Get started", "Commencer"), 12.5, WHITE, F_MED)
-            icon(mut v, "g", .ArrowRight, WHITE, 12.0)
-        }
-        v.on_click(.Open)
+        button(mut v, "go", .None, tr(s, "Import my characters", "Importer mes personnages"), .Primary, .Open)
     }
 }
 
@@ -170,36 +133,31 @@ fn sidebar(s: State, mut v: ui.View<Msg>, wide: bool) {
         if recent(c, s.now) { last_day += 1 }
         guilds.insert(c.guild.clone(), (guilds.get(c.guild) ?? 0) + 1)
     }
-    v.col("nav", ui.Box { w: .Fixed(if wide { SIDE_W } else { RAIL_W }), h: .Fill, style: rail, pad: ui.Insets { left: if wide { 12.0 } else { 10.0 } } }) { mut v =>
-        let side = ui.Insets { right: if wide { 12.0 } else { 10.0 } }
-        v.col("brand", ui.Box { h: .Fixed(if wide { 112.0 } else { 104.0 }), gap: 8.0, pad: ui.Insets { top: 10.0, right: side.right } }) { mut v =>
-            let shell = v.style(ui.Style {
-                radius: 10.0, hover_bg: .Some(rgb(CARD)), bg: .Some(if wide { rgb(0x131314) } else { ui.Color.clear() }),
-                border: .Some(if wide { rgb(LINE) } else { ui.Color.clear() }), border_w: 1.0, animate: true,
-            })
-            v.row("space", ui.Box { style: shell, h: .Fixed(46.0), align: .Center, gap: 10.0, justify: if wide { .Start } else { .Center }, pad: ui.Insets.xy(if wide { 8.0 } else { 0.0 }, 0.0) }) { mut v =>
-                let tile = v.style(ui.Style { bg: .Some(rgb(0x232326)), radius: 8.0 })
-                v.row("logo", ui.Box { style: tile, w: .Fixed(30.0), h: .Fixed(30.0) }) { mut v =>
-                    v.canvas_static("mark", ui.Size { w: 30.0, h: 30.0 }, brand_mark)
-                }
+    let edge: f32 = if wide { 12.0 } else { 10.0 }
+    v.col("nav", ui.Box { w: .Fixed(if wide { SIDE_W } else { RAIL_W }), h: .Fill, style: rail, pad: ui.Insets.xy(edge, 0.0) }) { mut v =>
+        v.col("brand", ui.Box { gap: 8.0, pad: ui.Insets { top: 14.0, bottom: 10.0 } }) { mut v =>
+            v.row("space", ui.Box { h: .Fixed(36.0), align: .Center, gap: 10.0, justify: if wide { .Start } else { .Center }, pad: ui.Insets { left: if wide { 4.0 } else { 0.0 } } }) { mut v =>
                 if wide {
-                    v.col("t", ui.Box { gap: 1.0 }) { mut v =>
-                        cell(mut v, "title", "WoWthing", .Fill, 13.5, WHITE, F_SEMI)
-                        cell(mut v, "sub", "${s.settings.defaultRegion.upper()} · ${tr(s, "$shown characters", "$shown personnages")}", .Fill, 11.5, MUTED, F_TEXT)
+                    let tile = v.style(ui.Style { bg: .Some(rgb(RAISED)), radius: 8.0 })
+                    v.row("logo", ui.Box { style: tile, w: .Fixed(30.0), h: .Fixed(30.0) }) { mut v =>
+                        v.canvas_static("mark", ui.Size { w: 30.0, h: 30.0 }, brand_mark)
                     }
-                    icon(mut v, "g", .UpDown, MUTED, 14.0)
+                    v.col("t", ui.Box { gap: 1.0 }) { mut v =>
+                        cell(mut v, "title", "WoWthing", .Fill, T_STRONG, WHITE, F_SEMI)
+                        cell(mut v, "sub", "${s.settings.defaultRegion.upper()} · ${tr(s, "$shown characters", "$shown personnages")}", .Fill, T_META, MUTED, F_TEXT)
+                    }
                 }
+                icon_button(mut v, "toggle", .Split, if wide { tr(s, "Collapse the sidebar", "Réduire la barre latérale") } else { tr(s, "Expand the sidebar", "Déplier la barre latérale") }, .Menu)
             }
-            v.on_click(.Open)
             let find = v.style(ui.Style {
-                radius: 9.0, bg: .Some(ui.Color.clear()), hover_bg: .Some(rgb(CARD)), border: .Some(rgb(LINE)), hover_border: .Some(rgb(LINE_STRONG)), border_w: 1.0, animate: true,
+                radius: 8.0, animate: true, bg: .Some(rgb(CARD)), hover_bg: .Some(rgb(INSET)), pressed_bg: .Some(rgb(RAISED)),
             })
             v.row("find", ui.Box { style: find, h: .Fixed(34.0), align: .Center, gap: 8.0, justify: if wide { .Start } else { .Center }, pad: ui.Insets { left: if wide { 10.0 } else { 0.0 }, right: if wide { 7.0 } else { 0.0 } } }) { mut v =>
                 icon(mut v, "g", .Search, MUTED, 15.0)
                 if wide {
-                    cell(mut v, "t", tr(s, "Search", "Rechercher"), .Fill, 13.0, MUTED, F_TEXT)
+                    cell(mut v, "t", tr(s, "Search", "Rechercher"), .Fill, T_BODY, MUTED, F_TEXT)
                     keycap(mut v, "k", "Ctrl K")
-                }
+                } else { v.describe_image(tr(s, "Search", "Rechercher")) }
             }
             v.on_click(.OpenPalette)
         }
@@ -246,59 +204,47 @@ fn sidebar(s: State, mut v: ui.View<Msg>, wide: bool) {
             }
             v.spacer("end", .Fill, .Fixed(10.0))
         }
-        v.col("footer", ui.Box { gap: 6.0, pad: ui.Insets { right: side.right, top: 8.0, bottom: 10.0 } }) { mut v =>
-            if wide && s.demo && !s.promo_closed && v.height() >= 780.0 { promo(s, mut v) }
+        v.col("footer", ui.Box { gap: 8.0, pad: ui.Insets { top: 8.0, bottom: 12.0 } }) { mut v =>
+            if wide && s.demo && !s.promo_closed && !s.importing && v.height() >= 700.0 { promo(s, mut v) }
             let user = v.style(ui.Style {
-                radius: 10.0, animate: true, border_w: 1.0,
-                bg: .Some(if s.importing { rgb(0x1d1d1f) } else { ui.Color.clear() }), hover_bg: .Some(rgb(CARD)),
-                border: .Some(if s.importing { rgb(LINE_STRONG) } else { ui.Color.clear() }),
+                radius: 10.0, animate: true, bg: .Some(if s.importing { rgb(RAISED) } else { ui.Color.clear() }),
+                hover_bg: .Some(rgb(if s.importing { RAISED } else { CARD })), pressed_bg: .Some(rgb(RAISED)),
             })
+            let (caption, ink) = sync_caption(s)
             v.row("source", ui.Box { h: .Fixed(46.0), style: user, align: .Center, gap: 10.0, justify: if wide { .Start } else { .Center }, pad: ui.Insets.xy(if wide { 8.0 } else { 0.0 }, 0.0) }) { mut v =>
-                let (caption, ink) = sync_caption(s)
                 v.stack("ring", ui.Box { w: .Fixed(30.0), h: .Fixed(30.0) }) { mut v =>
                     let part: f32 = if s.sync_busy { 0.6 } else { 1.0 }
                     ring_meter(mut v, "r", part, 30.0, 2.0, ink)
-                    v.row("g", ui.Box { w: .Fixed(30.0), h: .Fixed(30.0), align: .Center, justify: .Center }) { mut v => icon(mut v, "i", .Database, SOFT, 14.0) }
+                    v.row("g", ui.Box { w: .Fixed(30.0), h: .Fixed(30.0), align: .Center, justify: .Center }) { mut v =>
+                        icon(mut v, "i", .Database, SOFT, 14.0)
+                        if !wide { v.describe_image(tr(s, "Data & sync", "Données & synchro")) }
+                    }
                 }
                 if wide {
                     v.col("status", ui.Box { gap: 1.0 }) { mut v =>
-                        cell(mut v, "title", tr(s, "Data & sync", "Données & synchro"), .Fill, 13.0, WHITE, F_MED)
-                        cell(mut v, "mode", caption, .Fill, 11.5, MUTED, F_TEXT)
+                        cell(mut v, "title", tr(s, "Data & sync", "Données & synchro"), .Fill, T_BODY, WHITE, F_MED)
+                        cell(mut v, "mode", caption, .Fill, T_META, MUTED, F_TEXT)
                     }
                 }
             }
-            v.on_click(.Open)
+            v.on_click(if s.importing { .Cancel } else { .Open })
+            v.describe(if s.importing { ui.SELECTED } else { 0u8 }, caption)
+            if wide { v.row("tools", ui.Box { align: .Center, gap: 4.0 }) { mut v => app_tools(s, mut v) } }
+            else { v.col("tools", ui.Box { align: .Center, gap: 4.0 }) { mut v => app_tools(s, mut v) } }
         }
     }
-    rule_down(mut v, "rail-divider")
 }
 
-fn header(s: State, mut v: ui.View<Msg>, w: f32) {
-    v.row("top", ui.Box { align: .Center, gap: 8.0, h: .Fixed(52.0), pad: ui.Insets { left: 12.0, right: 16.0 } }) { mut v =>
-        button(mut v, "toggle", .Some(.Split), "", .Ghost, .Menu)
-        v.row("trail", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
-            icon(mut v, "g", page_glyph(s), MUTED, 15.0)
-            if w > 640.0 {
-                label(mut v, "group", page_group(s), 13.0, MUTED, F_TEXT)
-                icon(mut v, "sep", .ChevronRight, FAINT, 13.0)
-            }
-            cell(mut v, "page", page_title(s), .Fill, 13.0, WHITE, F_MED)
-        }
-        if s.sync_busy || s.cache.everything.pending || s.cache.hunt.pending {
-            status_pill(mut v, "busy", .Refresh, if s.sync_busy { tr(s, "Syncing", "Synchro en cours") } else { tr(s, "Recounting", "Recomptage en cours") }, AMBER)
-        } else if s.demo {
-            status_pill(mut v, "demo", .Info, tr(s, "Demo data", "Données de démo"), AMBER)
-        }
-        button(mut v, "locale", .Some(.Globe), if s.french { "FR" } else { "EN" }, .Ghost, .Language)
-        button(mut v, "settings", .Some(.Gear), "", .Ghost, .GoPage(.Settings))
-        if s.importing {
-            button(mut v, "back", .Some(.ArrowLeft), tr(s, "Back", "Retour"), .Plain, .Cancel)
-        } else {
-            button(mut v, "refresh", .Some(.Refresh), "", .Plain, .Refresh)
-            button(mut v, "import", .Some(.Upload), tr(s, "Import", "Importer"), .Primary, .Open)
-        }
+priv fn app_tools(s: State, mut v: ui.View<Msg>) {
+    icon_button(mut v, "settings", .Gear, tr(s, "Settings", "Paramètres"), .GoPage(.Settings))
+    icon_button(mut v, "refresh", .Refresh, tr(s, "Reload the Collector file", "Relire le fichier Collector"), .Refresh)
+    let st = v.style(ui.Style { radius: 8.0, animate: true, bg: .Some(ui.Color.clear()), hover_bg: .Some(rgb(RAISED)), pressed_bg: .Some(rgb(PRESSED)) })
+    // The language the click switches to, as language pickers do.
+    v.row("locale", ui.Box { style: st, w: .Fixed(32.0), h: .Fixed(32.0), align: .Center, justify: .Center }) { mut v =>
+        label(mut v, "t", if s.french { "EN" } else { "FR" }, T_META, SOFT, F_SEMI)
     }
-    rule_line(mut v, "header-line")
+    v.on_click(.Language)
+    v.describe_click_label(if s.french { "Switch to English" } else { "Passer en français" })
 }
 
 // --- Command palette ---
@@ -357,13 +303,13 @@ fn palette(s: State, mut v: ui.View<Msg>) {
     let width = std.num.min<f32>(560.0, v.width() - 48.0)
     v.col("palette", ui.Box { style: shade, w: .Fill, h: .Fill, align: .Center, pad: ui.Insets { top: std.num.max<f32>(40.0, v.height() * 0.14) } }) { mut v =>
         let sheet = v.style(ui.Style {
-            overlay: true, bg: .Some(rgb(0x18181a)), border: .Some(rgb(LINE_STRONG)), border_w: 1.0, radius: 14.0, clip_children: true,
+            overlay: true, bg: .Some(rgb(CARD)), border: .Some(rgb(LINE_STRONG)), border_w: 1.0, radius: 12.0, clip_children: true,
             shadow_blur: 40.0, shadow_dy: 16.0, shadow_alpha: 0.5,
         })
         v.col("sheet", ui.Box { style: sheet, w: .Fixed(width) }) { mut v =>
             v.row("q", ui.Box { h: .Fixed(52.0), align: .Center, gap: 6.0, pad: ui.Insets.xy(16.0, 0.0) }) { mut v =>
                 icon(mut v, "g", .Search, SOFT, 17.0)
-                let input = v.style(ui.Style { color: .Some(rgb(if s.palette_query.is_empty() { MUTED } else { WHITE })), caret_ink: .Some(rgb(WHITE)), bg: .Some(rgb(0x18181a)), font: ui.Font.sized(15.0, F_TEXT), pad: ui.Insets.xy(8.0, 4.0) })
+                let input = v.style(ui.Style { color: .Some(rgb(if s.palette_query.is_empty() { MUTED } else { WHITE })), caret_ink: .Some(rgb(WHITE)), bg: .Some(rgb(CARD)), font: ui.Font.sized(15.0, F_TEXT), pad: ui.Insets.xy(8.0, 4.0) })
                 v.field("input", tr(s, "Go to a page, a collection, a character…", "Aller à une page, une collection, un personnage…"), s.palette_query,
                     ui.FieldSpec { style: input, h: .Fixed(36.0) }, palette_msg)
                 keycap(mut v, "esc", tr(s, "Esc", "Échap"))
@@ -373,9 +319,9 @@ fn palette(s: State, mut v: ui.View<Msg>) {
                 let items = palette_items(s)
                 for i in 0..items.len() {
                     let lit = i == s.palette_at
-                    let st = v.style(ui.Style { radius: 9.0, bg: .Some(if lit { rgb(RAISED) } else { ui.Color.clear() }), hover_bg: .Some(rgb(RAISED)) })
+                    let st = v.style(ui.Style { radius: 9.0, bg: .Some(if lit { rgb(RAISED) } else { ui.Color.clear() }), hover_bg: .Some(rgb(if lit { RAISED } else { INSET })) })
                     v.row_at("item", i, ui.Box { style: st, h: .Fixed(40.0), align: .Center, gap: 11.0, pad: ui.Insets.xy(10.0, 0.0) }) { mut v =>
-                        icon(mut v, "g", items[i].glyph, if lit { WHITE } else { SOFT }, 16.0)
+                        icon(mut v, "g", items[i].glyph, if lit { ACCENT } else { SOFT }, 16.0)
                         cell(mut v, "t", items[i].title, .Fill, 13.5, WHITE, F_MED)
                         label(mut v, "s", items[i].sub, 12.0, MUTED, F_TEXT)
                         if lit { keycap(mut v, "k", "↵") }

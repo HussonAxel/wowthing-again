@@ -16,6 +16,8 @@ struct State {
     search: str = ""
     section: Section = .All
     menu: bool = false
+    // The reset button asks once more before it clears the settings.
+    reset_armed: bool = false
     palette: bool = false
     palette_query: str = ""
     palette_at: u64 = 0

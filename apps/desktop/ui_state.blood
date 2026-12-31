@@ -120,6 +120,7 @@ enum Msg {
     SetSettingMinLevel(i64),
     ToggleHideChar(str),
     TogglePinChar(str),
+    ArmReset(bool),
     ResetSettings,
 }
 
