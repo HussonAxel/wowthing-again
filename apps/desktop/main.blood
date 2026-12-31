@@ -375,7 +375,7 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg>
                 ensure_page_loaded(mut s)
             }
         }
-        .Menu => s.menu = !s.menu
+        .Menu => if !s.headless_lock { s.menu = !s.menu }
         .Language => {
             s.french = !s.french
             s.form_error = ""
@@ -409,6 +409,7 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg>
         .GoPage(pg) => {
             if s.headless_lock { return move cmds }
             s.importing = false
+            s.reset_armed = false
             s.page = pg
             ensure_page_loaded(mut s)
         }
@@ -666,7 +667,8 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg>
         .SetSettingMinLevel(lvl) => { s.settings.minCharSyncLevel = lvl; persist_settings(mut s, false) }
         .ToggleHideChar(guid) => { toggle_vec_str(mut s.settings.hiddenCharacters, guid); persist_settings(mut s, true) }
         .TogglePinChar(guid) => { toggle_vec_str(mut s.settings.pinnedCharacters, guid); persist_settings(mut s, false) }
-        .ResetSettings => { s.settings = LocalSettings {}; persist_settings(mut s, true) }
+        .ArmReset(armed) => s.reset_armed = armed
+        .ResetSettings => { s.reset_armed = false; s.settings = LocalSettings {}; persist_settings(mut s, true) }
     }
     move cmds
 }

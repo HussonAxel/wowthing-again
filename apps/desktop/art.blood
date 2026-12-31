@@ -47,8 +47,8 @@ fn icon(mut v: ui.View<Msg>, key: str, glyph: Glyph, color: u32, size: f32) {
 // Four-point compass star on a dark tile, drawn for a 30 pt box.
 fn brand_mark(mut c: ui.canvas.Ctx) {
     let mid = pt(15.0, 15.0)
-    let bright = rgb(0xffffff)
-    let shade = rgb(0x9c9ca3)
+    let bright = rgb(0xf6d487)
+    let shade = rgb(0xb0822f)
     for i in 0..4u64 {
         let turn = i.to_f32() * 1.570796
         let peak = pt(15.0, 5.0).rotate(mid, turn)

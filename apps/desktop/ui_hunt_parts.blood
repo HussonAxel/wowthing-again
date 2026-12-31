@@ -115,10 +115,6 @@ fn offer_matches_filters(o: HuntOffer, state: str, kind: str, quality: i64, stan
 
 fn hunt_kind_glyph(kind: str) -> Glyph { if kind == "ensembles" { .Shirt } else { kind_glyph(kind) } }
 
-fn hunt_kind_ink(kind: str) -> u32 {
-    match kind { "mounts" => AMBER, "pets" => GREEN, "toys" => 0xe27aa8, "ensembles" | "illusions" => ACCENT, "decor" => 0x3fb8b0, _ => BLUE }
-}
-
 // "Boss", "Token · Boss" or "Catalyst".
 fn source_text(s: State, p: HuntPiece) -> str {
     match p.via {
@@ -166,14 +162,24 @@ priv fn vendor_text(s: State, o: HuntOffer) -> str {
 }
 
 // Ready, a percentage, or unproven.
-struct OfferMark { text: str, ink: u32 }
+struct OfferMark { text: str, glyph: Glyph, ink: u32 }
 
 fn offer_mark(s: State, o: HuntOffer) -> OfferMark {
     if o.state == "ready" {
-        if o.sure { return OfferMark { text: tr(s, "Affordable", "Payable"), ink: GREEN } }
-        return OfferMark { text: tr(s, "To confirm", "À confirmer"), ink: MUTED }
+        if o.sure { return OfferMark { text: tr(s, "Affordable", "Payable"), glyph: .Done, ink: GREEN } }
+        return OfferMark { text: tr(s, "To confirm", "À confirmer"), glyph: .Info, ink: MUTED }
     }
-    OfferMark { text: "${o.part / 10}${if s.french { " %" } else { "%" }}", ink: AMBER }
+    OfferMark { text: permille_text(s, o.part), glyph: .Hourglass, ink: BLUE }
+}
+
+fn permille_text(s: State, part: i64) -> str { "${part / 10}${if s.french { " %" } else { "%" }}" }
+
+// State glyph and its word, without a capsule: a column of them stays quiet.
+fn mark_view(mut v: ui.View<Msg>, key: str, text: str, glyph: Glyph, ink: u32, w: ui.Sizing) {
+    v.row(key, ui.Box { w, align: .Center, gap: 6.0 }) { mut v =>
+        icon(mut v, "g", glyph, ink, 14.0)
+        label(mut v, "t", text, T_BODY, BODY, F_TEXT)
+    }
 }
 
 fn gain_text(s: State, n: i64) -> str { plural(s, n, "appearance", "apparence") }
@@ -181,12 +187,12 @@ fn gain_text(s: State, n: i64) -> str { plural(s, n, "appearance", "apparence") 
 // One finding reduced to what a row shows.
 struct PickView {
     glyph: Glyph = .Target
-    ink: u32 = ACCENT
     title: str = ""
     sub: str = ""
     who: str = ""
     tag: str = ""
-    tagInk: u32 = GREEN
+    tagGlyph: Glyph = .Sparkle
+    tagInk: u32 = ACCENT
     msg: Msg = .Idle
 }
 
@@ -235,11 +241,10 @@ fn pick_view(s: State, r: HuntReport, p: HuntPick) -> PickView {
         "set" => {
             let set = r.sets[at]
             let rank = set.ranks[set.best.to_u64()]
-            let left = rank.total - rank.owned
             PickView {
-                glyph: .Shirt, ink: wow_class_color(set.classId), title: "${wow_class_name(set.classId, s.french)} · ${level_name(s, rank.level)} ${rank.owned}/${rank.total}",
+                glyph: .Shirt, title: "${wow_class_name(set.classId, s.french)} · ${level_name(s, rank.level)} ${rank.owned}/${rank.total}",
                 sub: tr(s, "${raid_name(r, set.raidId)} · missing ${slots_text(s, rank.missing)}", "${raid_name(r, set.raidId)} · manque ${slots_text(s, rank.missing)}"),
-                who: if set.who.is_empty() { "" } else { set.who[0].clone() }, tag: "+${rank.gain}", tagInk: if left == 1 { GREEN } else { ACCENT }, msg: .OpenHuntSet(p.at),
+                who: if set.who.is_empty() { "" } else { set.who[0].clone() }, tag: "+${gain_text(s, rank.gain)}", msg: .OpenHuntSet(p.at),
             }
         }
         "token" => {
@@ -249,38 +254,38 @@ fn pick_view(s: State, r: HuntReport, p: HuntPick) -> PickView {
             let class = wow_class_name(use.classId, s.french)
             let where = if t.holder.is_empty() { tr(s, "warband bank", "banque de bataillon") } else { t.holder.clone() }
             PickView {
-                glyph: .Tag, ink: AMBER, title: if t.level > 0 { "${t.name} · ${level_name(s, t.level)}" } else { t.name.clone() },
+                glyph: .Tag, title: if t.level > 0 { "${t.name} · ${level_name(s, t.level)}" } else { t.name.clone() },
                 sub: if last { tr(s, "Held by $where · completes the $class set", "Chez $where · termine l’ensemble $class") }
                     else if use.classId > 0 { tr(s, "Held by $where · new for $class", "Chez $where · nouveau pour $class") }
                     else { tr(s, "Held by $where · new appearance", "Chez $where · nouvelle apparence") },
-                who: if use.who.is_empty() { "" } else { use.who[0].clone() }, tag: "+${use.gain}", tagInk: if last { GREEN } else { ACCENT }, msg: .SetHuntTab(.Tokens),
+                who: if use.who.is_empty() { "" } else { use.who[0].clone() }, tag: "+${gain_text(s, use.gain)}", msg: .SetHuntTab(.Tokens),
             }
         }
         "offer" => {
             let o = r.purses[at].offers[p.sub.to_u64()]
             let mark = offer_mark(s, o)
             PickView {
-                glyph: hunt_kind_glyph(o.kind), ink: hunt_kind_ink(o.kind), title: o.name.clone(), sub: if o.note.is_empty() { "${hunt_kind_name(s, o.kind)} · ${price_text(s, o)}" } else { "${hunt_kind_name(s, o.kind)} · ${price_text(s, o)} · ${note_text(s, o.note)}" },
-                who: o.who.clone(), tag: mark.text, tagInk: mark.ink, msg: .SetHuntPurse(p.at),
+                glyph: hunt_kind_glyph(o.kind), title: o.name.clone(), sub: if o.note.is_empty() { "${hunt_kind_name(s, o.kind)} · ${price_text(s, o)}" } else { "${hunt_kind_name(s, o.kind)} · ${price_text(s, o)} · ${note_text(s, o.note)}" },
+                who: o.who.clone(), tag: mark.text, tagGlyph: mark.glyph, tagInk: mark.ink, msg: .SetHuntPurse(p.at),
             }
         }
         "faction" => {
             let f = r.factions[at]
             let left = f.need - f.have
             PickView {
-                glyph: .Heart, ink: 0xe27aa8, title: "${f.name} · ${standing_label(s, f.level)}",
+                glyph: .Heart, title: "${f.name} · ${standing_label(s, f.level)}",
                 sub: tr(s, "${grouped(s, left)} points away from ${plural(s, f.behind, "reward", "récompense")}", "Encore ${grouped(s, left)} points pour ${plural(s, f.behind, "reward", "récompense")}"),
-                who: f.who.clone(), tag: "${part_of(f.have, f.need) / 10}${if s.french { " %" } else { "%" }}", tagInk: AMBER, msg: .SetHuntFaction(p.at),
+                who: f.who.clone(), tag: permille_text(s, part_of(f.have, f.need)), tagGlyph: .Hourglass, tagInk: BLUE, msg: .SetHuntFaction(p.at),
             }
         }
         _ => {
             let c = r.chests[at]
             let gift = if c.gifts.is_empty() { "" } else { c.gifts[0].name.clone() }
             PickView {
-                glyph: .Gift, ink: GREEN, title: tr(s, "${c.name} cache", "Coffre : ${c.name}"),
+                glyph: .Gift, title: tr(s, "${c.name} cache", "Coffre : ${c.name}"),
                 sub: if c.gifts.is_empty() { tr(s, "Waiting to be opened", "En attente d’ouverture") } else { tr(s, "May hold $gift", "Peut contenir $gift") },
-                who: c.who.clone(), tag: if c.pending { tr(s, "Ready", "Prêt") } else { "${part_of(c.current, c.max) / 10}${if s.french { " %" } else { "%" }}" },
-                tagInk: if c.pending { GREEN } else { AMBER }, msg: .SetHuntTab(.Standing),
+                who: c.who.clone(), tag: if c.pending { tr(s, "To open", "À ouvrir") } else { permille_text(s, part_of(c.current, c.max)) },
+                tagGlyph: if c.pending { .Done } else { .Hourglass }, tagInk: if c.pending { GREEN } else { BLUE }, msg: .SetHuntTab(.Standing),
             }
         }
     }
@@ -288,15 +293,15 @@ fn pick_view(s: State, r: HuntReport, p: HuntPick) -> PickView {
 
 fn pick_row(s: State, mut v: ui.View<Msg>, at: u64, pick: HuntPick, wide: bool) {
     let p = pick_view(s, s.cache.hunt.report, pick)
-    let hover = v.style(ui.Style { radius: 10.0, hover_bg: .Some(rgb(INSET)) })
+    let hover = v.style(ui.Style { radius: 8.0, hover_bg: .Some(rgb(INSET)), pressed_bg: .Some(rgb(RAISED)) })
     v.row_at("pick", at, ui.Box { style: hover, align: .Center, gap: 12.0, h: .Fixed(54.0), pad: ui.Insets.xy(10.0, 0.0) }) { mut v =>
-        game_tile_or(mut v, s.icons, "g", pick_icon(s.cache.hunt.report, pick), p.glyph, p.ink, 34.0)
+        game_tile(mut v, s.icons, "g", pick_icon(s.cache.hunt.report, pick), p.glyph, 34.0)
         v.col("t", ui.Box { gap: 1.0 }) { mut v =>
-            cell(mut v, "n", p.title, .Fill, 13.0, WHITE, F_MED)
-            cell(mut v, "s", p.sub, .Fill, 12.0, MUTED, F_TEXT)
+            cell(mut v, "n", p.title, .Fill, T_BODY, WHITE, F_MED)
+            cell(mut v, "s", p.sub, .Fill, T_META, MUTED, F_TEXT)
         }
-        if wide && !p.who.is_empty() { person(s, mut v, "w", p.who, 132.0) }
-        v.row("tag", ui.Box { w: .Fixed(92.0), justify: .End }) { mut v => pill(mut v, "p", p.tag, p.tagInk) }
+        if wide { person(s, mut v, "w", p.who, 116.0) }
+        mark_view(mut v, "tag", p.tag, p.tagGlyph, p.tagInk, .Fixed(140.0))
     }
     v.on_click(p.msg.clone())
 }
@@ -304,10 +309,10 @@ fn pick_row(s: State, mut v: ui.View<Msg>, at: u64, pick: HuntPick, wide: bool) 
 // Small face and name; a dash when nobody qualifies.
 fn person(s: State, mut v: ui.View<Msg>, key: str, name: str, w: f32) {
     v.row(key, ui.Box { w: .Fixed(w), align: .Center, gap: 8.0 }) { mut v =>
-        if name.is_empty() { label(mut v, "none", "—", 12.5, MUTED, F_TEXT) }
+        if name.is_empty() { label(mut v, "none", "—", T_BODY, FAINT, F_TEXT) }
         else {
             avatar(s, mut v, "a", row_owner(s, name), 22.0)
-            cell(mut v, "n", name, .Fill, 12.5, 0xd6d6da, F_TEXT)
+            cell(mut v, "n", name, .Fill, T_BODY, BODY, F_TEXT)
         }
     }
 }
@@ -320,10 +325,9 @@ fn hunt_card(s: State, mut v: ui.View<Msg>, w: f32) {
     v.col("hunt", ui.Box { style: st, w: .Fixed(w), h: .Fixed(298.0), pad: ui.Insets { top: 14.0 } }) { mut v =>
         v.col("h", ui.Box { pad: ui.Insets { left: 18.0, right: 10.0, bottom: 8.0 } }) { mut v =>
             card_title(mut v, tr(s, "Within reach", "À portée de main"), tr(s, "what to pick up next", "ce qui vaut le détour")) { mut v =>
-                button(mut v, "all", .Some(.ArrowUpRight), "", .Ghost, .SetHuntTab(.Now))
+                icon_button(mut v, "all", .ArrowUpRight, tr(s, "See all", "Tout voir"), .SetHuntTab(.Now))
             }
         }
-        rule_line(mut v, "l")
         if r.picks.is_empty() {
             empty_rows(mut v, if hunt.pending { tr(s, "Comparing your bags with your collections…", "Comparaison de vos sacs et de vos collections…") }
                 else if !hunt.error.is_empty() { hunt.error.clone() } else { tr(s, "Nothing within reach right now.", "Rien à portée pour l’instant.") })

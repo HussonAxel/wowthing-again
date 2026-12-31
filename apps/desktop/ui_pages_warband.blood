@@ -18,8 +18,8 @@ fn who_cell(s: State, mut v: ui.View<Msg>, name: str, level: i64, width: ui.Sizi
     v.row("who", ui.Box { w: width, align: .Center, gap: 10.0 }) { mut v =>
         avatar(s, mut v, "a", row_owner(s, name), 28.0)
         v.col("t", ui.Box { gap: 1.0 }) { mut v =>
-            cell(mut v, "n", name, .Fill, 13.0, WHITE, F_MED)
-            cell(mut v, "l", tr(s, "Level $level", "Niveau $level"), .Fill, 11.5, MUTED, F_TEXT)
+            cell(mut v, "n", name, .Fill, T_BODY, WHITE, F_SEMI)
+            cell(mut v, "l", tr(s, "Level $level", "Niveau $level"), .Fill, T_META, MUTED, F_TEXT)
         }
     }
 }
@@ -32,9 +32,40 @@ priv fn task_packs(s: State) -> Vec<(str, str)> {
     ]
 }
 
+// What is left to do keeps a surface; what is done goes back to plain quiet text.
+priv fn chore_slot(mut v: ui.View<Msg>, at: u64, c: UiChoreCell, width: f32) {
+    let done = c.status == "completed"
+    let going = c.ready || c.status == "inProgress"
+    let glyph = if c.ready { Glyph.Gift } else if done { Glyph.Tick } else { status_glyph(c.status) }
+    let ink = if c.ready { ACCENT } else { status_ink(c.status) }
+    let st = v.style(ui.Style { radius: 6.0, bg: .Some(if done { ui.Color.clear() } else if going { blend(ink, CARD, 0.15) } else { rgb(INSET) }) })
+    v.row_at("c", at, ui.Box { style: st, w: .Fixed(width), h: .Fixed(26.0), align: .Center, gap: 6.0, pad: ui.Insets.xy(8.0, 0.0) }) { mut v =>
+        icon(mut v, "g", glyph, ink, 13.0)
+        cell(mut v, "t", c.name, .Fill, T_META, if done { MUTED } else { WHITE }, if done { F_TEXT } else { F_MED })
+    }
+}
+
+// Every objective in the order of the pack, so it keeps its place from one character to the next.
+// A list too long for the row puts the open ones first: they are what is left to do.
+priv fn chore_order(r: UiTaskCharRow, room: u64) -> Vec<u64> {
+    let order = Vec.new<u64>()
+    if r.chores.len() <= room {
+        for j in 0..r.chores.len() { order.push(j) }
+        return move order
+    }
+    for pass in ["ready", "inProgress", "notStarted", "completed", ""] {
+        for j in 0..r.chores.len() {
+            let c = r.chores[j]
+            let kind = if c.ready { "ready" } else if c.status == "inProgress" || c.status == "completed" || c.status == "notStarted" { c.status.clone() } else { "" }
+            if kind == pass { order.push(j) }
+        }
+    }
+    move order
+}
+
 priv fn draw_chores(s: State, mut v: ui.View<Msg>, w: f32) {
     let t = s.cache.tasks
-    v.row("packs", ui.Box { gap: 6.0 }) { mut v =>
+    v.row("packs", ui.Box { gap: 8.0 }) { mut v =>
         for (key, name) in task_packs(s) { chip(mut v, "p-$key", name, "", t.taskKey == key, .SetTaskKey(key.clone())) }
     }
     if !t.error.is_empty() {
@@ -44,63 +75,81 @@ priv fn draw_chores(s: State, mut v: ui.View<Msg>, w: f32) {
     let done: i64 = 0
     let going: i64 = 0
     let total: i64 = 0
-    for r in t.charRows { done += r.completed; going += r.inProgress; total += r.total }
-    let st = card(mut v)
-    v.row("sum", ui.Box { style: st, h: .Fixed(74.0), align: .Center, gap: 22.0, pad: ui.Insets.xy(18.0, 0.0) }) { mut v =>
+    let ready: i64 = 0
+    let longest = ""
+    let most: u64 = 0
+    for r in t.charRows {
+        done += r.completed; going += r.inProgress; total += r.total
+        most = std.num.max<u64>(most, r.chores.len())
+        for c in r.chores { if c.ready { ready += 1 }; if c.name.len() > longest.len() { longest = c.name.clone() } }
+    }
+    v.row("sum", ui.Box { h: .Fixed(36.0), align: .Center, gap: 24.0 }) { mut v =>
         v.row("n", ui.Box { w: .Hug, align: .Baseline, gap: 6.0 }) { mut v =>
-            label(mut v, "a", "$done", 28.0, WHITE, F_DISP)
-            label(mut v, "b", tr(s, "of $total done", "sur $total faites"), 13.0, MUTED, F_TEXT)
+            label(mut v, "a", "$done", T_FIGURE, WHITE, F_DISP)
+            label(mut v, "b", tr(s, "of $total done", "sur $total faites"), T_BODY, SOFT, F_TEXT)
         }
-        let bar_w = std.num.clamp<f32>(w - 430.0, 160.0, 620.0)
-        v.col("b", ui.Box { w: .Fixed(bar_w), gap: 9.0 }) { mut v =>
-            split_bar(mut v, "split", [Slice { value: done, ink: GREEN }, Slice { value: going, ink: AMBER }, Slice { value: total - done - going, ink: 0x37373b }], bar_w, 8.0)
-            v.row("key", ui.Box { gap: 16.0 }) { mut v =>
-                for (key, name, n, ink) in [
-                    ("d", tr(s, "Done", "Terminées"), done, GREEN), ("g", tr(s, "In progress", "En cours"), going, AMBER),
-                    ("l", tr(s, "To do", "À faire"), total - done - going, 0x5a5a60u32),
-                ] {
-                    v.row("k-$key", ui.Box { w: .Hug, align: .Center, gap: 6.0 }) { mut v =>
-                        dot(mut v, "d", ink, 6.0)
-                        label(mut v, "t", "$name · $n", 12.0, SOFT, F_TEXT)
-                    }
+        let bar_w = std.num.clamp<f32>(w - (if ready > 0 { 680.0 } else { 520.0 }), 100.0, 520.0)
+        split_bar(mut v, "split", [Slice { value: done, ink: GREEN }, Slice { value: going, ink: BLUE }, Slice { value: total - done - going, ink: PRESSED }], bar_w, 8.0)
+        // Same glyphs as in the rows, so this line is also their key.
+        v.row("key", ui.Box { w: .Hug, align: .Center, gap: 16.0 }) { mut v =>
+            for (key, name, n, status) in [
+                ("d", tr(s, "Done", "Terminées"), done, "completed"), ("g", tr(s, "In progress", "En cours"), going, "inProgress"),
+                ("l", tr(s, "To do", "À faire"), total - done - going, "notStarted"),
+            ] {
+                v.row("k-$key", ui.Box { w: .Hug, align: .Center, gap: 5.0 }) { mut v =>
+                    icon(mut v, "g", if key == "d" { .Tick } else { status_glyph(status) }, status_ink(status), 13.0)
+                    label(mut v, "t", name, T_META, SOFT, F_TEXT)
+                    label(mut v, "n", "$n", T_META, WHITE, F_MED)
+                }
+            }
+            if ready > 0 {
+                v.row("k-r", ui.Box { w: .Hug, align: .Center, gap: 5.0 }) { mut v =>
+                    icon(mut v, "g", .Gift, ACCENT, 13.0)
+                    label(mut v, "t", tr(s, "Ready to turn in", "À rendre"), T_META, SOFT, F_TEXT)
+                    label(mut v, "n", "$ready", T_META, WHITE, F_MED)
                 }
             }
         }
     }
-    let shown: u64 = if w >= 1080.0 { 5 } else if w >= 880.0 { 4 } else { 3 }
-    table(mut v, "chores", rows_height(t.charRows.len(), 54.0)) { mut v =>
-        table_head(mut v) { mut v =>
-            th(mut v, "c", tr(s, "Character", "Personnage"), .Fixed(170.0))
-            th(mut v, "p", tr(s, "Progress", "Avancement"), .Fixed(150.0))
+    let who_w: f32 = 140.0
+    let part_w: f32 = 84.0
+    let room = w - 32.0 - who_w - part_w - 32.0
+    // Wide enough for the longest name: glyph, gaps and padding take 35.
+    let need = std.num.clamp<f32>(v.measure_text(longest, ui.Font.sized(T_META, F_MED)) + 37.0, 120.0, 240.0)
+    let fit = std.num.max<u64>(((room + 6.0) / (need + 6.0)).to_u64(), 1)
+    let per = std.num.max<u64>(std.num.min<u64>(fit, most), 1)
+    let slot = std.num.min<f32>((room - 6.0 * (per - 1).to_f32()) / per.to_f32(), 240.0)
+    let cap = per * 4
+    let tall: f32 = 0.0
+    for r in t.charRows { tall += chore_row_height(r.chores.len(), per) + 1.0 }
+    table(mut v, "chores", if t.charRows.is_empty() { 150.0 } else { tall - 1.0 }) { mut v =>
+        v.row("hdr", ui.Box { align: .Center, h: .Fixed(38.0), pad: ui.Insets.xy(16.0, 0.0), gap: 16.0 }) { mut v =>
+            th(mut v, "c", tr(s, "Character", "Personnage"), .Fixed(who_w))
+            th(mut v, "p", tr(s, "Progress", "Avancement"), .Fixed(part_w))
             th(mut v, "o", tr(s, "Objectives", "Objectifs"), .Fill)
         }
+        rule_line(mut v, "hdr-line")
         v.scroll("rows", ui.Box { h: .Fill }) { mut v =>
-            if t.charRows.is_empty() { empty_rows(mut v, tr(s, "No eligible character for this pack.", "Aucun personnage éligible pour ce lot.")) }
+            if t.charRows.is_empty() { empty_rows(mut v, tr(s, "No character can do this pack yet. Pick another one above.", "Aucun personnage n’a accès à ce lot. Choisissez-en un autre ci-dessus.")) }
             for i in 0..t.charRows.len() {
                 let r = t.charRows[i]
                 let st = row_style(mut v, false)
-                v.row_ix(i, ui.Box { style: st, align: .Center, h: .Fixed(54.0), pad: ui.Insets.xy(16.0, 0.0), gap: 12.0 }) { mut v =>
-                    who_cell(s, mut v, r.name, r.level, .Fixed(170.0))
-                    v.col("p", ui.Box { w: .Fixed(150.0), gap: 6.0 }) { mut v =>
-                        label(mut v, "c", "${r.completed}/${r.total}", 12.0, SOFT, F_MED)
-                        block_bar(mut v, "b", r.completed, r.total, level_ink(r.completed, r.total), 132.0)
+                v.row_ix(i, ui.Box { style: st, align: .Center, h: .Fixed(chore_row_height(r.chores.len(), per)), pad: ui.Insets.xy(16.0, 0.0), gap: 16.0 }) { mut v =>
+                    who_cell(s, mut v, r.name, r.level, .Fixed(who_w))
+                    v.col("p", ui.Box { w: .Fixed(part_w), gap: 6.0 }) { mut v =>
+                        label(mut v, "c", "${r.completed}/${r.total}", T_BODY, if r.completed >= r.total { SOFT } else { WHITE }, F_MED)
+                        bar(mut v, "b", ratio(r.completed, r.total), level_ink(r.completed, r.total), part_w, 4.0)
                     }
-                    v.row("chips", ui.Box { align: .Center, gap: 6.0 }) { mut v =>
-                        // Open objectives first: they are what is left to do.
-                        let order = Vec.new<u64>()
-                        for pass in ["ready", "inProgress", "notStarted", "completed", ""] {
-                            for j in 0..r.chores.len() {
-                                let c = r.chores[j]
-                                let kind = if c.ready { "ready" } else if c.status == "inProgress" || c.status == "completed" || c.status == "notStarted" { c.status.clone() } else { "" }
-                                if kind == pass { order.push(j) }
+                    let order = chore_order(r, cap)
+                    // The last slot tells how many are not shown.
+                    let shown = if order.len() > cap { cap - 1 } else { order.len() }
+                    v.col("slots", ui.Box { gap: 4.0 }) { mut v =>
+                        for line in 0..chore_lines(order.len(), per) {
+                            v.row_ix(line, ui.Box { h: .Fixed(26.0), align: .Center, gap: 6.0 }) { mut v =>
+                                for k in line * per..std.num.min<u64>((line + 1) * per, shown) { chore_slot(mut v, k, r.chores[order[k]], slot) }
+                                if order.len() > cap && line == 3 { label(mut v, "more", tr(s, "${order.len() - shown} more", "${order.len() - shown} de plus"), T_META, SOFT, F_MED) }
                             }
                         }
-                        for k in 0..std.num.min<u64>(order.len(), shown) {
-                            let c = r.chores[order[k]]
-                            let glyph = if c.ready { Glyph.Gift } else { status_glyph(c.status) }
-                            status_pill(mut v, "c-$k", glyph, c.name, if c.ready { ACCENT } else { status_ink(c.status) })
-                        }
-                        if order.len() > shown { count_tag(mut v, "more", "+${order.len() - shown}") }
                     }
                 }
                 if i + 1 < t.charRows.len() { rule_line(mut v, "l$i") }
@@ -109,12 +158,19 @@ priv fn draw_chores(s: State, mut v: ui.View<Msg>, w: f32) {
     }
 }
 
+priv fn chore_lines(count: u64, per: u64) -> u64 { std.num.clamp<u64>((count + per - 1) / per, 1, 4) }
+
+priv fn chore_row_height(count: u64, per: u64) -> f32 {
+    std.num.max<f32>(chore_lines(count, per).to_f32() * 30.0 + 16.0, 54.0)
+}
+
 priv fn draw_sets(s: State, mut v: ui.View<Msg>, w: f32) {
     let t = s.cache.tasks
     if !t.error.is_empty() {
         need_data(s, mut v, .Target, tr(s, "No progress set yet", "Aucun suivi disponible"), t.error)
         return
     }
+    let list_w: f32 = if w < 900.0 { 220.0 } else { 264.0 }
     v.row("split", ui.Box { h: .Fill, gap: GAP }) { mut v =>
         let shell = card(mut v)
         let scope = "tasks-sets"
@@ -126,7 +182,7 @@ priv fn draw_sets(s: State, mut v: ui.View<Msg>, w: f32) {
             if new_sec { tall += if i == 0 { 36.0 } else { 40.0 } }
             if !closed { tall += 56.0 }
         }
-        v.col("sets", ui.Box { style: shell, w: .Fixed(264.0), h: .Fill, max_h: tall }) { mut v =>
+        v.col("sets", ui.Box { style: shell, w: .Fixed(list_w), h: .Fill, max_h: tall }) { mut v =>
             v.col("h", ui.Box { pad: ui.Insets { left: 16.0, right: 16.0, top: 10.0, bottom: 6.0 } }) { mut v => card_title(mut v, tr(s, "Sets", "Suivis"), "${t.progressCats.len()}", no_action) }
             v.scroll("list", ui.Box { h: .Fill, pad: ui.Insets { left: 8.0, right: 8.0, bottom: 8.0 }, gap: 2.0 }) { mut v =>
                 for i in 0..t.progressCats.len() {
@@ -141,19 +197,25 @@ priv fn draw_sets(s: State, mut v: ui.View<Msg>, w: f32) {
                     }
                     if closed { continue }
                     let lit = c.slug == t.selectedSlug
-                    let st = v.style(ui.Style { radius: 9.0, bg: .Some(if lit { rgb(RAISED) } else { ui.Color.clear() }), hover_bg: .Some(rgb(if lit { RAISED } else { INSET })) })
+                    let st = v.style(ui.Style { radius: 8.0, animate: true, bg: .Some(if lit { rgb(RAISED) } else { ui.Color.clear() }), hover_bg: .Some(rgb(if lit { RAISED } else { INSET })) })
                     v.col_ix(i, ui.Box { style: st, gap: 1.0, pad: ui.Insets.xy(10.0, 8.0) }) { mut v =>
-                        cell(mut v, "n", c.name, .Fill, 13.0, if lit { WHITE } else { 0xd6d6da }, F_MED)
-                        cell(mut v, "s", plural(s, c.groupCount, "group", "groupe"), .Fill, 11.5, MUTED, F_TEXT)
+                        cell(mut v, "n", c.name, .Fill, 13.0, if lit { WHITE } else { BODY }, F_MED)
+                        cell(mut v, "s", plural(s, c.groupCount, "group", "groupe"), .Fill, T_META, MUTED, F_TEXT)
                     }
                     v.on_click(.SetProgressSlug(c.slug.clone()))
+                    if lit { v.describe(ui.SELECTED, "") }
                 }
             }
         }
-        table(mut v, "progress", rows_height(t.progressRows.len(), 54.0)) { mut v =>
+        let bar_w = std.num.clamp<f32>((w - list_w - GAP) * 0.22 - 24.0, 72.0, 220.0)
+        let titled = !t.selectedCatName.is_empty()
+        table(mut v, "progress", rows_height(t.progressRows.len(), 54.0) + (if titled { 44.0 } else { 0.0 })) { mut v =>
+            if titled {
+                v.col("h", ui.Box { pad: ui.Insets { left: 16.0, right: 16.0, top: 10.0, bottom: 6.0 } }) { mut v => card_title(mut v, t.selectedCatName, "", no_action) }
+            }
             table_head(mut v) { mut v =>
-                th(mut v, "c", if t.selectedCatName.is_empty() { tr(s, "Character", "Personnage") } else { t.selectedCatName }, .Fixed(170.0))
-                th(mut v, "p", tr(s, "Progress", "Avancement"), .Fixed(190.0))
+                th(mut v, "c", tr(s, "Character", "Personnage"), .Fixed(150.0))
+                th(mut v, "p", tr(s, "Progress", "Avancement"), .Fixed(bar_w + 62.0))
                 th(mut v, "d", tr(s, "Detail", "Détail"), .Fill)
             }
             v.scroll("rows", ui.Box { h: .Fill }) { mut v =>
@@ -162,19 +224,18 @@ priv fn draw_sets(s: State, mut v: ui.View<Msg>, w: f32) {
                     let r = t.progressRows[i]
                     let st = row_style(mut v, false)
                     v.row_ix(i, ui.Box { style: st, align: .Center, h: .Fixed(54.0), pad: ui.Insets.xy(16.0, 0.0), gap: 12.0 }) { mut v =>
-                        who_cell(s, mut v, r.name, r.level, .Fixed(170.0))
-                        v.row("p", ui.Box { w: .Fixed(190.0), align: .Center, gap: 10.0 }) { mut v =>
-                            bar(mut v, "b", ratio(r.have, r.total), level_ink(r.have, r.total), 112.0, 5.0)
-                            label(mut v, "c", "${r.have}/${r.total}", 12.0, SOFT, F_MED)
+                        who_cell(s, mut v, r.name, r.level, .Fixed(150.0))
+                        v.row("p", ui.Box { w: .Fixed(bar_w + 62.0), align: .Center, gap: 10.0 }) { mut v =>
+                            bar(mut v, "b", ratio(r.have, r.total), level_ink(r.have, r.total), bar_w, 5.0)
+                            label(mut v, "c", "${r.have}/${r.total}", T_BODY, WHITE, F_MED)
                         }
-                        cell(mut v, "d", r.summary, .Fill, 12.0, MUTED, F_TEXT)
+                        cell(mut v, "d", r.summary, .Fill, T_BODY, SOFT, F_TEXT)
                     }
                     if i + 1 < t.progressRows.len() { rule_line(mut v, "l$i") }
                 }
             }
         }
     }
-    let _ = w
 }
 
 fn draw_tasks_page(s: State, mut v: ui.View<Msg>, w: f32) {
@@ -185,8 +246,8 @@ fn draw_tasks_page(s: State, mut v: ui.View<Msg>, w: f32) {
     } else { "" }
     page_head(mut v, tr(s, "Tasks", "Tâches"), sub, no_action)
     tab_bar(mut v, "tabs") { mut v =>
-        tab(mut v, "chores", .Some(.Check), tr(s, "Weekly tasks", "Tâches de la semaine"), t.tab == .Chores, .SetTasksTab(.Chores))
-        tab(mut v, "sets", .Some(.Target), tr(s, "Progress sets", "Suivis de progression"), t.tab == .ProgressSets, .SetTasksTab(.ProgressSets))
+        tab(mut v, "chores", tr(s, "Weekly tasks", "Tâches de la semaine"), t.tab == .Chores, .SetTasksTab(.Chores))
+        tab(mut v, "sets", tr(s, "Progress sets", "Suivis de progression"), t.tab == .ProgressSets, .SetTasksTab(.ProgressSets))
     }
     if s.background && !t.loaded { loading_rows(s, mut v); return }
     if t.tab == .Chores { draw_chores(s, mut v, w) } else { draw_sets(s, mut v, w) }
@@ -205,20 +266,49 @@ fn axis_label(s: State, axis: str) -> str {
     }
 }
 
+priv fn axis_picker(s: State, mut v: ui.View<Msg>, key: str, name: str, now: str, wide: bool, send: |move str| -> Msg) {
+    v.row(key, ui.Box { w: .Hug, align: .Center, gap: 10.0 }) { mut v =>
+        v.row("l", ui.Box { w: if wide { .Hug } else { .Fixed(60.0) } }) { mut v => label(mut v, "t", name, T_BODY, MUTED, F_TEXT) }
+        segments(mut v, "s") { mut v =>
+            for ax in ["class", "race", "realm", "faction", "gender", "profession"] { segment(mut v, "$key-$ax", axis_label(s, ax), now == ax, send(ax.clone())) }
+        }
+    }
+}
+
+// Breaks a long label at the space nearest its middle: "Chevalier / de la mort".
+priv fn two_lines(text: str) -> (str, str) {
+    let at: u64 = 0
+    for i in 1..text.len() {
+        if text.byte(i) != 32u8 { continue }
+        let far = if i * 2 > text.len() { i * 2 - text.len() } else { text.len() - i * 2 }
+        let best = if at * 2 > text.len() { at * 2 - text.len() } else { text.len() - at * 2 }
+        if at == 0 || far < best { at = i }
+    }
+    if at == 0 { return (text.clone(), "") }
+    (text[0..at].clone(), text[at + 1..text.len()].clone())
+}
+
+// Four steps of one hue. The top step jumps past the mid tones, where neither ink reads well.
+priv fn heat(n: i64, peak: i64) -> (ui.Color, u32) {
+    let step = (n * 4 + peak - 1) / peak
+    if step >= 4 { return (rgb(ACCENT), ON_ACCENT) }
+    (blend(ACCENT, CARD, if step <= 1 { 0.14 } else if step == 2 { 0.27 } else { 0.42 }), WHITE)
+}
+
 fn draw_matrix_page(s: State, mut v: ui.View<Msg>, w: f32) {
     let m = s.cache.matrix
-    let axes = ["class", "race", "realm", "faction", "gender", "profession"]
     page_head(mut v, tr(s, "Matrix", "Matrice"), if m.totalChars > 0 {
         tr(s, "${m.totalChars} characters by ${axis_label(s, m.xAxis).lower()} and ${axis_label(s, m.yAxis).lower()}", "${m.totalChars} personnages par ${axis_label(s, m.xAxis).lower()} et ${axis_label(s, m.yAxis).lower()}")
     } else { "" }, no_action)
-    v.col("axes", ui.Box { gap: 8.0 }) { mut v =>
-        v.row("x", ui.Box { align: .Center, gap: 10.0 }) { mut v =>
-            cell(mut v, "l", tr(s, "Columns", "Colonnes"), .Fixed(66.0), 12.5, MUTED, F_TEXT)
-            segments(mut v, "s") { mut v => for ax in axes { segment(mut v, "x-$ax", axis_label(s, ax), m.xAxis == ax, .SetMatrixX(ax.clone())) } }
+    if w >= 980.0 {
+        v.row("axes", ui.Box { align: .Center, gap: 32.0 }) { mut v =>
+            axis_picker(s, mut v, "x", tr(s, "Columns", "Colonnes"), m.xAxis, w >= 980.0, |move ax| .SetMatrixX(ax))
+            axis_picker(s, mut v, "y", tr(s, "Rows", "Lignes"), m.yAxis, w >= 980.0, |move ax| .SetMatrixY(ax))
         }
-        v.row("y", ui.Box { align: .Center, gap: 10.0 }) { mut v =>
-            cell(mut v, "l", tr(s, "Rows", "Lignes"), .Fixed(66.0), 12.5, MUTED, F_TEXT)
-            segments(mut v, "s") { mut v => for ax in axes { segment(mut v, "y-$ax", axis_label(s, ax), m.yAxis == ax, .SetMatrixY(ax.clone())) } }
+    } else {
+        v.col("axes", ui.Box { gap: 8.0 }) { mut v =>
+            axis_picker(s, mut v, "x", tr(s, "Columns", "Colonnes"), m.xAxis, w >= 980.0, |move ax| .SetMatrixX(ax))
+            axis_picker(s, mut v, "y", tr(s, "Rows", "Lignes"), m.yAxis, w >= 980.0, |move ax| .SetMatrixY(ax))
         }
     }
     if s.background && !m.loaded { loading_rows(s, mut v); return }
@@ -226,40 +316,62 @@ fn draw_matrix_page(s: State, mut v: ui.View<Msg>, w: f32) {
         need_data(s, mut v, .Grid, tr(s, "No matrix yet", "Pas encore de matrice"), m.error)
         return
     }
-    let peak: i64 = 1
+    // Few characters per cell stay pale: a lone 1 is not a peak.
+    let peak: i64 = 4
     for r in m.rows { for n in r.counts { peak = std.num.max<i64>(peak, n) } }
-    let name_w: f32 = 150.0
-    let fit = ((w - name_w - 34.0 - 70.0) / 62.0).to_u64()
-    let cols = std.num.min<u64>(m.xLabels.len(), std.num.max<u64>(fit, 3))
-    table(mut v, "grid", 42.0 * m.rows.len().to_f32() + (if m.xLabels.len() > cols { 38.0 } else { 16.0 })) { mut v =>
-        v.row("hdr", ui.Box { align: .Center, h: .Fixed(42.0), pad: ui.Insets.xy(16.0, 0.0), gap: 4.0 }) { mut v =>
-            th(mut v, "corner", axis_label(s, m.yAxis), .Fixed(name_w))
-            for c in 0..cols {
-                let st = v.style(ui.Style { text_align: .Some(.Center), ..font(11.5, MUTED, F_MED) })
-                v.text_box("h-$c", m.xLabels[c], .Fill, .Fixed(18.0), st)
-            }
-            th_right(mut v, "sum", "Total", .Fixed(52.0))
-        }
-        rule_line(mut v, "hl")
-        v.scroll("rows", ui.Box { h: .Fill, pad: ui.Insets.xy(16.0, 8.0), gap: 4.0 }) { mut v =>
-            for i in 0..m.rows.len() {
-                let r = m.rows[i]
-                v.row_ix(i, ui.Box { align: .Center, h: .Fixed(38.0), gap: 4.0 }) { mut v =>
-                    cell(mut v, "n", r.yLabel, .Fixed(name_w), 13.0, 0xe2e2e6, F_MED)
-                    for c in 0..cols {
-                        let n = if c < r.counts.len() { r.counts[c] } else { 0 }
-                        // Darker means fewer, on one hue; empty cells recede.
-                        let heat = if n <= 0 { rgb(0x1b1b1d) } else { blend(ACCENT, CARD, 0.20 + 0.65 * n.to_f32() / std.num.max<i64>(peak, 4).to_f32()) }
-                        let st = v.style(ui.Style { bg: .Some(heat), radius: 6.0 })
-                        v.row_at("c", c, ui.Box { style: st, h: .Fill, align: .Center, justify: .Center }) { mut v =>
-                            label(mut v, "n", if n > 0 { "$n" } else { "·" }, 13.0, if n > 0 { WHITE } else { FAINT }, F_MED)
-                        }
+    let face = ui.Font.sized(T_META, F_MED)
+    let name_w: f32 = 96.0
+    for r in m.rows { name_w = std.num.max<f32>(name_w, v.measure_text(r.yLabel, ui.Font.sized(T_BODY, F_MED)) + 12.0) }
+    name_w = std.num.min<f32>(name_w, 200.0)
+    let need: f32 = 56.0
+    for x in m.xLabels {
+        let (a, b) = two_lines(x)
+        need = std.num.max<f32>(need, std.num.max<f32>(v.measure_text(a, face), v.measure_text(b, face)) + 6.0)
+    }
+    need = std.num.min<f32>(need, 140.0)
+    let sum_w: f32 = 52.0
+    let room = w - 32.0 - name_w - sum_w - 4.0
+    let cols = std.num.min<u64>(m.xLabels.len(), std.num.max<u64>((room / (need + 4.0)).to_u64(), 1))
+    // Columns share the width up to a comfortable cell; a small grid stays small.
+    let col_w = std.num.min<f32>(room / std.num.max<u64>(cols, 1).to_f32() - 4.0, std.num.max<f32>(need, 120.0))
+    let head_h: f32 = 38.0
+    for c in 0..cols { if v.measure_text(m.xLabels[c], face) + 2.0 > col_w { head_h = 54.0 } }
+    let cut = m.xLabels.len() - cols
+    let grid_w = 32.0 + name_w + sum_w + 4.0 + (col_w + 4.0) * cols.to_f32()
+    if cut > 0 {
+        label(mut v, "cut", tr(s, "${plural(s, cut.to_i64(), "more column", "")}: widen the window, or show this axis as rows.", "${plural(s, cut.to_i64(), "", "colonne")} de plus : élargissez la fenêtre ou passez cet axe en lignes."), T_META, SOFT, F_TEXT)
+    }
+    v.row("fit", ui.Box { w: .Fixed(grid_w), h: .Fill }) { mut v =>
+        table(mut v, "grid", 44.0 * m.rows.len().to_f32() + 12.0 + head_h - 38.0) { mut v =>
+            v.row("hdr", ui.Box { align: .Center, h: .Fixed(head_h), pad: ui.Insets.xy(16.0, 0.0), gap: 4.0 }) { mut v =>
+                th(mut v, "corner", axis_label(s, m.yAxis), .Fixed(name_w))
+                for c in 0..cols {
+                    let st = v.style(ui.Style { text_align: .Some(.Center), ..font(T_META, SOFT, F_MED) })
+                    let (a, b) = if v.measure_text(m.xLabels[c], face) + 2.0 > col_w { two_lines(m.xLabels[c]) } else { (m.xLabels[c].clone(), "") }
+                    v.col("h-$c", ui.Box { w: .Fixed(col_w) }) { mut v =>
+                        v.text_box("a", a, .Fill, .Fixed(16.0), st)
+                        if !b.is_empty() { v.text_box("b", b, .Fill, .Fixed(16.0), st) }
                     }
-                    cell_right(mut v, "t", "${r.total}", .Fixed(52.0), 13.0, WHITE, F_MED)
                 }
+                th_right(mut v, "sum", "Total", .Fixed(sum_w))
             }
-            if m.xLabels.len() > cols {
-                label(mut v, "cut", tr(s, "${m.xLabels.len() - cols} more columns: widen the window.", "${m.xLabels.len() - cols} colonnes de plus : élargissez la fenêtre."), 12.0, MUTED, F_TEXT)
+            rule_line(mut v, "hl")
+            v.scroll("rows", ui.Box { h: .Fill, pad: ui.Insets.xy(16.0, 8.0), gap: 4.0 }) { mut v =>
+                for i in 0..m.rows.len() {
+                    let r = m.rows[i]
+                    v.row_ix(i, ui.Box { align: .Center, h: .Fixed(40.0), gap: 4.0 }) { mut v =>
+                        cell(mut v, "n", r.yLabel, .Fixed(name_w), T_BODY, WHITE, F_MED)
+                        for c in 0..cols {
+                            let n = if c < r.counts.len() { r.counts[c] } else { 0 }
+                            let (fill, ink) = if n > 0 { heat(n, peak) } else { (ui.Color.clear(), FAINT) }
+                            let st = v.style(ui.Style { bg: .Some(fill), radius: 6.0 })
+                            v.row_at("c", c, ui.Box { style: st, w: .Fixed(col_w), h: .Fill, align: .Center, justify: .Center }) { mut v =>
+                                label(mut v, "n", if n > 0 { "$n" } else { "·" }, T_STRONG, ink, F_SEMI)
+                            }
+                        }
+                        cell_right(mut v, "t", "${r.total}", .Fixed(sum_w), T_BODY, WHITE, F_SEMI)
+                    }
+                }
             }
         }
     }
