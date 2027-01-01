@@ -1,6 +1,7 @@
 ﻿using Microsoft.Extensions.Logging;
 using StackExchange.Redis;
 using Wowthing.Lib.Enums;
+using Wowthing.Web.Misc;
 
 namespace Wowthing.Web.Controllers.API;
 
@@ -38,7 +39,7 @@ public class CachedDataController : Controller
 
         if (!Enum.TryParse<Language>(languageCode, out var language))
         {
-            _logger.LogWarning("Invalid country code: {code}", languageCode);
+            _logger.LogWarning("Invalid country code: {code}", LogSanitizer.Sanitize(languageCode));
             language = Language.enUS;
         }
 
@@ -47,7 +48,7 @@ public class CachedDataController : Controller
         string redisHash = await db.StringGetAsync($"cache:{key}:hash");
         if (hash != redisHash)
         {
-            _logger.LogWarning("Invalid content hash: {hash}", hash);
+            _logger.LogWarning("Invalid content hash: {hash}", LogSanitizer.Sanitize(hash));
             return RedirectToAction("CachedJson", new { type, languageCode = language.ToString(), hash = redisHash });
         }
 
@@ -62,7 +63,7 @@ public class CachedDataController : Controller
 
         if (!Enum.TryParse<Language>(languageCode, out var language))
         {
-            _logger.LogWarning("Invalid country code: {code}", languageCode);
+            _logger.LogWarning("Invalid country code: {code}", LogSanitizer.Sanitize(languageCode));
             language = Language.enUS;
         }
 
@@ -71,7 +72,7 @@ public class CachedDataController : Controller
         string redisHash = await db.StringGetAsync($"cache:{key}:hash");
         if (hash != redisHash)
         {
-            _logger.LogWarning("Invalid content hash: {hash}", hash);
+            _logger.LogWarning("Invalid content hash: {hash}", LogSanitizer.Sanitize(hash));
             return RedirectToAction("CachedBebop", new { type, languageCode = language.ToString(), hash = redisHash });
         }
 

@@ -45,7 +45,7 @@ public class UserController : Controller
         if (actualUri != expectedUri)
         {
             //Console.WriteLine("expected: {0} | actual: {1}", expectedUri, actualUri);
-            return Redirect(expectedUri);
+            return this.SafeRedirect(expectedUri);
         }
 
         timer.AddPoint("uri");

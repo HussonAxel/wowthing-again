@@ -1,6 +1,7 @@
 ﻿using Microsoft.Extensions.Logging;
 using Wowthing.Lib.Contexts;
 using Wowthing.Lib.Enums;
+using Wowthing.Web.Misc;
 
 namespace Wowthing.Web.Controllers;
 
@@ -23,7 +24,7 @@ public class ImageController : Controller
         var type = (ImageType)typeInt;
         var format = Enum.Parse<ImageFormat>(formatString, true);
 
-        _logger.LogDebug("type={0} hash={1} format={2}", type, hash, format);
+        _logger.LogDebug("type={0} hash={1} format={2}", type, LogSanitizer.Sanitize(hash), format);
             
         var image = await _context.Image
             .SingleAsync(image =>

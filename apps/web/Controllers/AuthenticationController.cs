@@ -50,15 +50,16 @@ public class AuthenticationController : Controller
     [HttpGet("auth/callback")]
     public async Task<IActionResult> Callback(string returnUrl = null, string remoteError = null)
     {
-        if (remoteError != null)
-        {
-            // TODO useful error
-            throw new Exception(remoteError);
-        }
-
+        // Decide success from the server-validated external login ticket, not from
+        // the user-controlled remoteError query value.
         var loginInfo = await _signInManager.GetExternalLoginInfoAsync();
         if (loginInfo == null)
         {
+            if (!string.IsNullOrWhiteSpace(remoteError))
+            {
+                _logger.LogWarning("External login failed");
+            }
+
             // TODO useful error
             throw new Exception("uh-oh");
         }
@@ -132,7 +133,7 @@ public class AuthenticationController : Controller
         {
             returnUrl = await _uriService.GetUriForUser(user: user);
         }
-        return Redirect(returnUrl);
+        return this.SafeRedirect(returnUrl);
     }
 
     [Authorize]

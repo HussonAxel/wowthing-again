@@ -65,6 +65,7 @@ public class AdminController : Controller
     }
 
     [HttpPost("rename-requests/approve/{userId:long}")]
+    [ValidateAntiForgeryToken]
     public async Task<IActionResult> ApproveRenameRequest([FromRoute] long userId)
     {
         var user = await _userManager.FindByIdAsync(userId);
@@ -91,6 +92,7 @@ public class AdminController : Controller
     }
 
     [HttpPost("rename-requests/decline/{userId:long}")]
+    [ValidateAntiForgeryToken]
     public async Task<IActionResult> DeclineRenameRequest([FromRoute] long userId)
     {
         var user = await _userManager.FindByIdAsync(userId);

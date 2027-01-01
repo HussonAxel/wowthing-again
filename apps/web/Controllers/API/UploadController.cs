@@ -1,4 +1,5 @@
-﻿using Microsoft.Extensions.Logging;
+﻿using Microsoft.AspNetCore.Authorization;
+using Microsoft.Extensions.Logging;
 using Wowthing.Lib.Contexts;
 using Wowthing.Lib.Models;
 using Wowthing.Web.Models;
@@ -23,9 +24,22 @@ public class UploadController : Controller
         _context = context;
     }
 
+    // CSRF defense: this endpoint is called by non-browser clients (addon sync tools)
+    // and authenticates with a per-user API key in the JSON body. Cookie identity is
+    // ignored, so a cross-site browser POST cannot authorize an upload. Browser
+    // requests that do send an Origin header are also restricted to this site.
+    [AllowAnonymous]
     [HttpPost("api/upload")]
+    [Consumes("application/json")]
     public async Task<IActionResult> Upload([FromBody] ApiUpload apiUpload)
     {
+        string origin = Request.Headers.Origin.ToString();
+        if (!string.IsNullOrEmpty(origin) && !this.IsAllowedBrowserOrigin(origin))
+        {
+            _logger.LogWarning("Rejected upload from disallowed origin");
+            return StatusCode((int)HttpStatusCode.Forbidden, "Invalid origin");
+        }
+
         // TODO rate limit
         if (apiUpload?.ApiKey == null || apiUpload.LuaFile == null)
         {

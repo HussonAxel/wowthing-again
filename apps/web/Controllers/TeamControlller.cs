@@ -1,4 +1,5 @@
-﻿using StackExchange.Redis;
+﻿using Microsoft.AspNetCore.Authorization;
+using StackExchange.Redis;
 using Wowthing.Lib.Contexts;
 using Wowthing.Lib.Models.Team;
 using Wowthing.Web.ViewModels;
@@ -43,7 +44,9 @@ public class TeamController : Controller
         return View("Details", new TeamViewModel(team, staticHash));
     }
 
+    [Authorize]
     [HttpPost("team/add_character")]
+    [ValidateAntiForgeryToken]
     public IActionResult AddCharacter()
     {
         return Ok();

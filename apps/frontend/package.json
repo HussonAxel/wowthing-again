@@ -58,5 +58,12 @@
         "typescript-eslint": "^8.77.0",
         "unplugin-icons": "^24.0.1",
         "vite": "^8.4.5"
+    },
+    "overrides": {
+        "cross-spawn": "^7.1.2",
+        "immutable": "^5.1.8",
+        "minimatch": "^11.0.25",
+        "picomatch@2": "^2.3.2",
+        "ws@7": "^7.5.16"
     }
 }

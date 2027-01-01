@@ -5,6 +5,7 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Wowthing.Lib.Models;
 using Wowthing.Web.Controllers;
+using Wowthing.Web.Misc;
 using Wowthing.Web.Models;
 
 namespace Wowthing.Web.Services;
@@ -59,7 +60,7 @@ public class UriService
                 builder.Scheme = _httpContextAccessor.HttpContext.Request.Scheme;
 
                 field = builder.Uri;
-                _logger.LogDebug("Base URI is {Uri}", field);
+                _logger.LogDebug("Base URI is {Uri}", LogSanitizer.Sanitize(field));
             }
 
             return field;
@@ -113,7 +114,7 @@ public class UriService
             {
                 builder.Host = $"{username}.{builder.Host}";
             }
-            _logger.LogDebug("User can use subdomain, final URI is {Uri}", builder.Uri);
+            _logger.LogDebug("User can use subdomain, final URI is {Uri}", LogSanitizer.Sanitize(builder.Uri));
             return builder.Uri.ToString();
         }
 
