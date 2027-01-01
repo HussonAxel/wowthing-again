@@ -1,4 +1,5 @@
 using AspNet.Security.OAuth.BattleNet;
+using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Hosting;
@@ -107,6 +108,7 @@ public class Startup(IConfiguration configuration, IWebHostEnvironment env)
                 options.Cookie.Domain = $".{wowthingWebOptions.Hostname}";
             }
         });
+        ReplaceAntiforgeryForApiUpload(services);
 
         // Redis
         var redis = services.AddRedis(Configuration.GetConnectionString("Redis"));
@@ -166,6 +168,43 @@ public class Startup(IConfiguration configuration, IWebHostEnvironment env)
         services.AddScoped<UserService>();
 
         services.AddTransient<MemoryCacheService>();
+    }
+
+    private static void ReplaceAntiforgeryForApiUpload(IServiceCollection services)
+    {
+        ServiceDescriptor descriptor = null;
+        foreach (ServiceDescriptor candidate in services)
+        {
+            if (candidate.ServiceType == typeof(IAntiforgery))
+            {
+                descriptor = candidate;
+            }
+        }
+
+        if (descriptor == null)
+        {
+            return;
+        }
+
+        services.Remove(descriptor);
+        services.Add(new ServiceDescriptor(typeof(IAntiforgery), sp =>
+        {
+            IAntiforgery inner;
+            if (descriptor.ImplementationInstance is IAntiforgery instance)
+            {
+                inner = instance;
+            }
+            else if (descriptor.ImplementationFactory != null)
+            {
+                inner = (IAntiforgery)descriptor.ImplementationFactory(sp);
+            }
+            else
+            {
+                inner = (IAntiforgery)ActivatorUtilities.CreateInstance(sp, descriptor.ImplementationType);
+            }
+
+            return new ApiUploadAntiforgery(inner);
+        }, descriptor.Lifetime));
     }
 
     // This method gets called by the runtime. Use this method to configure the HTTP request pipeline.

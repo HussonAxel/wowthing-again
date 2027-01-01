@@ -28,9 +28,12 @@ public class UploadController : Controller
     // and authenticates with a per-user API key in the JSON body. Cookie identity is
     // ignored, so a cross-site browser POST cannot authorize an upload. Browser
     // requests that do send an Origin header are also restricted to this site.
+    // ValidateAntiForgeryToken is present for the MVC CSRF filter; ApiUploadAntiforgery
+    // accepts this path because the API key, not the session cookie, authorizes it.
     [AllowAnonymous]
     [HttpPost("api/upload")]
     [Consumes("application/json")]
+    [ValidateAntiForgeryToken]
     public async Task<IActionResult> Upload([FromBody] ApiUpload apiUpload)
     {
         string origin = Request.Headers.Origin.ToString();
